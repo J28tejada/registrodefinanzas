@@ -42,12 +42,14 @@ interface Borrador {
  * otra decisión. Por ahora el bloque no aparece, en lugar de aparecer roto.
  */
 export default function ModalDeMovimiento({
-  visible, onClose, onGuardado, editando,
+  visible, onClose, onGuardado, editando, tipoInicial = 'expense',
 }: {
   visible: boolean;
   onClose: () => void;
   onGuardado: () => void;
   editando?: Transaction | null;
+  /** Con qué tipo arranca uno nuevo. El widget abre "Ingreso" ya en ingreso. */
+  tipoInicial?: TransactionType;
 }) {
   const paleta = useColores();
   const { currentLedger, ledgers, setSelectorOpen } = useCuenta();
@@ -58,7 +60,7 @@ export default function ModalDeMovimiento({
 
   const cuentaPorDefecto = currentLedger?.id ?? ledgers[0]?.id ?? '';
   const vacio: Borrador = {
-    ledger_id: cuentaPorDefecto, type: 'expense', amount: '', category: '',
+    ledger_id: cuentaPorDefecto, type: tipoInicial, amount: '', category: '',
     subcategory: '', description: '',
     // "Hoy" en la zona del usuario, no en la del teléfono.
     date: fmt.today(), card_id: '',
@@ -91,7 +93,7 @@ export default function ModalDeMovimiento({
     setCategoriasAbiertas(false);
     setCreandoCategoria(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editando, visible, cuentaPorDefecto]);
+  }, [editando, visible, cuentaPorDefecto, tipoInicial]);
 
   useEffect(() => {
     if (!visible || !usuario) return;

@@ -1,5 +1,7 @@
 import '../global.css';
 import { useEffect } from 'react';
+import { Platform } from 'react-native';
+import { requireOptionalNativeModule } from 'expo';
 import { DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -20,6 +22,18 @@ import Estructura from '../componentes/Estructura';
 // fuera, la app se dibujaría un instante con la fuente del sistema y saltaría
 // al cargar Inter.
 SplashScreen.preventAutoHideAsync().catch(() => {});
+
+// El widget de la pantalla de inicio se entera de cómo dibujarse cuando la app
+// arranca. Solo en un iPhone con la app compilada: en Expo Go el módulo nativo
+// no existe, y pedirlo igual tiraría la app entera por un atajo.
+if (Platform.OS === 'ios' && requireOptionalNativeModule('ExpoWidgets')) {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('../widgets/RegistroRapido').prepararWidget();
+  } catch {
+    // Sin widget la app anda igual: no vale romper el arranque por esto.
+  }
+}
 
 /** Las pantallas que se pueden ver sin sesión. El gemelo de PUBLICAS en middleware.ts. */
 const PUBLICAS = ['login', 'unirse', 'galeria', 'formato', 'vista-previa'];
@@ -68,7 +82,7 @@ export default function RaizDelLayout() {
  */
 function ModalGlobalDeMovimiento() {
   const {
-    globalAddOpen, setGlobalAddOpen, movimientoEnEdicion,
+    globalAddOpen, setGlobalAddOpen, movimientoEnEdicion, tipoNuevo,
     notifyTransactionSaved, refreshLedgers,
   } = useCuenta();
   if (!globalAddOpen) return null;
@@ -78,6 +92,7 @@ function ModalGlobalDeMovimiento() {
       onClose={() => setGlobalAddOpen(false)}
       onGuardado={() => { notifyTransactionSaved(); refreshLedgers(); }}
       editando={movimientoEnEdicion}
+      tipoInicial={tipoNuevo}
     />
   );
 }

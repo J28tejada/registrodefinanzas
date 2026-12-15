@@ -27,7 +27,27 @@
       "expo-font",
       "expo-splash-screen",
       "expo-web-browser",
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      [
+        "expo-widgets",
+        {
+          "groupIdentifier": "group.com.jobidai.wallet",
+          "widgets": [
+            {
+              "name": "RegistroRapido",
+              "displayName": "Anotar",
+              "description": "Anotá un gasto, un ingreso o hablale al asistente sin buscar la app.",
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall",
+                  "systemMedium",
+                  "accessoryCircular"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     ]
   }
 }

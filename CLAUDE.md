@@ -116,6 +116,23 @@ Postgres 16 local con `dblink`; en una Mac,
 Si algo falla, se arregla; no se silencia. Las diferencias visuales ya
 aceptadas están en `scripts/diferencias-conocidas.json`, cada una con su motivo.
 
+## El widget del iPhone
+
+`mobile/widgets/RegistroRapido.tsx` (con `expo-widgets`) pone en la pantalla de
+inicio los botones Gasto, Ingreso y Asistente. No tiene gemelo en la web. No
+anota nada él solo: abre `jobidai://nuevo?tipo=gasto|ingreso`
+(`mobile/app/nuevo.tsx`, una puerta que abre el modal de siempre, no una
+pantalla) o `jobidai://chat`.
+
+- **En Expo Go no existe:** hace falta la app compilada (`eas build`), con el
+  App Group `group.com.jobidai.wallet` dado de alta en la cuenta de Apple. El
+  layout lo evita pidiendo el módulo con `requireOptionalNativeModule`.
+- La función con `'widget'` no corre en la app sino en la extensión: adentro
+  no hay nada de afuera. Los colores de `tema.json` le llegan como props, que
+  la app manda al arrancar. Hasta abrir la app una vez, el widget no se dibuja.
+- `npx expo prebuild --platform ios` sirve para mirar la extensión generada;
+  `mobile/ios/` está en el `.gitignore`.
+
 ## Probar en el teléfono con Expo Go
 
 Ya se probó contra la base real. Dos cosas que no son obvias:

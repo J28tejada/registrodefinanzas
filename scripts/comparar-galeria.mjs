@@ -57,7 +57,9 @@ const UMBRAL = Number(opcion('umbral', '0.5'));
 
 // El de la máquina donde se armó esto. En una Mac, por ejemplo:
 //   CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npm run comparar
-const CHROME = process.env.CHROME ?? '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
+// En la máquina de la nube `/opt/pw-browsers/chromium` es un enlace a la versión instalada: la
+// carpeta con el número cambia cuando se actualiza el navegador, el enlace no.
+const CHROME = process.env.CHROME ?? '/opt/pw-browsers/chromium';
 
 /**
  * Las diferencias ya miradas y entendidas.

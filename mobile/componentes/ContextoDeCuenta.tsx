@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAllLedgersWithStats } from '@compartido/db';
-import { Ledger, LedgerWithStats, Transaction } from '@compartido/types';
+import { Ledger, LedgerWithStats, Transaction, TransactionType } from '@compartido/types';
 import { db } from '../lib/datos';
 import { useSesion } from './ContextoDeSesion';
 
@@ -26,6 +26,10 @@ interface Contexto {
   movimientoEnEdicion: Transaction | null;
   /** Abre el modal sobre un movimiento existente. */
   abrirMovimiento: (tx: Transaction) => void;
+  /** Con qué tipo arranca el modal en blanco. Lo cambia el widget de la pantalla de inicio. */
+  tipoNuevo: TransactionType;
+  /** Abre el modal en blanco ya en gasto o en ingreso. */
+  nuevoMovimiento: (tipo: TransactionType) => void;
   /** Sube cada vez que se guarda un movimiento, en cualquier pantalla. */
   transactionVersion: number;
   notifyTransactionSaved: () => void;
@@ -42,6 +46,8 @@ const ContextoDeCuenta = createContext<Contexto>({
   setGlobalAddOpen: () => {},
   movimientoEnEdicion: null,
   abrirMovimiento: () => {},
+  tipoNuevo: 'expense',
+  nuevoMovimiento: () => {},
   transactionVersion: 0,
   notifyTransactionSaved: () => {},
 });
@@ -73,6 +79,7 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [globalAddOpen, setGlobalAddOpenState] = useState(false);
   const [movimientoEnEdicion, setMovimientoEnEdicion] = useState<Transaction | null>(null);
+  const [tipoNuevo, setTipoNuevo] = useState<TransactionType>('expense');
   const [transactionVersion, setTransactionVersion] = useState(0);
   const restaurada = useRef(false);
 
@@ -87,8 +94,17 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
    * movimiento viejo en vez de crear uno nuevo, sin que nada lo advierta.
    */
   const setGlobalAddOpen = useCallback((v: boolean) => {
-    if (!v) setMovimientoEnEdicion(null);
+    if (!v) { setMovimientoEnEdicion(null); setTipoNuevo('expense'); }
     setGlobalAddOpenState(v);
+  }, []);
+
+  // El botón «Ingreso» del widget tiene que abrir el formulario ya en ingreso:
+  // si abriera en gasto, el atajo ahorraría un toque y costaría otro. Al
+  // cerrar vuelve a gasto, que es lo que espera el botón + de siempre.
+  const nuevoMovimiento = useCallback((tipo: TransactionType) => {
+    setMovimientoEnEdicion(null);
+    setTipoNuevo(tipo);
+    setGlobalAddOpenState(true);
   }, []);
 
   const abrirMovimiento = useCallback((tx: Transaction) => {
@@ -141,7 +157,7 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
     <ContextoDeCuenta.Provider value={{
       currentLedger, setCurrentLedger, ledgers, refreshLedgers,
       selectorOpen, setSelectorOpen, globalAddOpen, setGlobalAddOpen,
-      movimientoEnEdicion, abrirMovimiento,
+      movimientoEnEdicion, abrirMovimiento, tipoNuevo, nuevoMovimiento,
       transactionVersion, notifyTransactionSaved,
     }}>
       {children}

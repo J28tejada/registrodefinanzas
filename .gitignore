@@ -57,3 +57,8 @@ evolution/.env
 
 # Las ramas temporales que crean los agentes para trabajar en paralelo.
 /.claude/worktrees/
+
+# Lo que arma `expo prebuild` (por ejemplo, para mirar la extensión del widget):
+# se genera de app.json en cada compilación, así que no se guarda.
+/mobile/ios/
+/mobile/android/
