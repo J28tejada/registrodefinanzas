@@ -122,7 +122,9 @@ aceptadas están en `scripts/diferencias-conocidas.json`, cada una con su motivo
 inicio los botones Gasto, Ingreso y Asistente. No tiene gemelo en la web. No
 anota nada él solo: abre `jobidai://nuevo?tipo=gasto|ingreso`
 (`mobile/app/nuevo.tsx`, una puerta que abre el modal de siempre, no una
-pantalla) o `jobidai://chat`.
+pantalla) o `jobidai://chat`. Su gemela en la web, `/nuevo?tipo=…`
+(`app/nuevo/page.tsx`), es la que usa el widget hecho con Claude, que abre
+Safari porque no tiene la app compilada.
 
 - **En Expo Go no existe:** hace falta la app compilada (`eas build`), con el
   App Group `group.com.jobidai.wallet` dado de alta en la cuenta de Apple. El

@@ -14,6 +14,8 @@ interface AddTransactionModalProps {
   onClose: () => void;
   onSave: () => void;
   editingTransaction?: Transaction | null;
+  /** Con qué tipo arranca uno nuevo. Los atajos de /nuevo lo abren ya en ingreso. */
+  tipoInicial?: TransactionType;
 }
 
 interface FormData {
@@ -30,7 +32,7 @@ interface FormData {
 }
 
 export default function AddTransactionModal({
-  isOpen, onClose, onSave, editingTransaction,
+  isOpen, onClose, onSave, editingTransaction, tipoInicial = 'expense',
 }: AddTransactionModalProps) {
   const { currentLedger, ledgers, setSelectorOpen } = useLedger();
   const {
@@ -43,7 +45,7 @@ export default function AddTransactionModal({
 
   const defaultForm: FormData = {
     ledger_id: defaultLedgerId,
-    type: 'expense',
+    type: tipoInicial,
     amount: '',
     category: '',
     subcategory: '',
@@ -98,7 +100,7 @@ export default function AddTransactionModal({
     setInterpretation(null);
     setError('');
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingTransaction, isOpen, currentLedger, ledgers.length]);
+  }, [editingTransaction, isOpen, currentLedger, ledgers.length, tipoInicial]);
 
   const handleVoiceTranscript = async (text: string) => {
     setInterpreting(true);

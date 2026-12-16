@@ -5,7 +5,7 @@ import { useCuenta } from '../componentes/ContextoDeCuenta';
 /**
  * La puerta del widget: `jobidai://nuevo?tipo=gasto` o `?tipo=ingreso`.
  *
- * No es una pantalla y no tiene gemelo en la web: no dibuja nada. Abre el
+ * El gemelo de app/nuevo/page.tsx. No es una pantalla: no dibuja nada. Abre el
  * modal de siempre, el del botón +, y se reemplaza por el tablero para que
  * "atrás" no vuelva a una página vacía. Es una ruta y no un parámetro del
  * tablero porque así un enlace nuevo a la app se agrega sin tocar la pantalla

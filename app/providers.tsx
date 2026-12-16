@@ -6,7 +6,7 @@ import { CategoriesProvider } from '@/components/CategoriesContext';
 import AddTransactionModal from '@/components/AddTransactionModal';
 
 function GlobalAddModal() {
-  const { globalAddOpen, setGlobalAddOpen, notifyTransactionSaved, refreshLedgers } = useLedger();
+  const { globalAddOpen, setGlobalAddOpen, tipoNuevo, notifyTransactionSaved, refreshLedgers } = useLedger();
   if (!globalAddOpen) return null;
   return (
     <AddTransactionModal
@@ -14,6 +14,7 @@ function GlobalAddModal() {
       onClose={() => setGlobalAddOpen(false)}
       onSave={() => { notifyTransactionSaved(); refreshLedgers(); }}
       editingTransaction={null}
+      tipoInicial={tipoNuevo}
     />
   );
 }
