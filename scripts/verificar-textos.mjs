@@ -36,6 +36,8 @@ const ts = createRequire(import.meta.url)('typescript');
  * portado. Agregar el par es parte de portar la pantalla.
  */
 const PARES = [
+  ['components/EmailInbox.tsx', 'mobile/componentes/AvisoDelCorreo.tsx'],
+  ['app/email/page.tsx', 'mobile/app/email.tsx'],
   ['components/MonthSummary.tsx', 'mobile/componentes/ResumenDelMes.tsx'],
   ['components/BudgetBar.tsx', 'mobile/componentes/BarraDePresupuesto.tsx'],
   ['components/CategoryIcon.tsx', 'mobile/componentes/IconoDeCategoria.tsx'],
@@ -60,6 +62,17 @@ const PARES = [
  * la lista crece sin motivos escritos, la comprobación deja de significar algo.
  */
 const PERDONADAS = [
+  {
+    par: 'app/email/page.tsx',
+    textos: [
+      'Acceso denegado. Intentá de nuevo.',
+      'Error al autenticar con Google. Verificá la configuración.',
+      'Configuración requerida',
+      'Para conectar Gmail hacen falta credenciales OAuth de Google Cloud, cargadas como variables de entorno en Vercel.',
+      'Ir a Google Cloud Console',
+    ],
+    porque: 'conectar Gmail pasa siempre por la web, que es el dominio que Google tiene registrado: lo que vuelve de Google y la falta de credenciales solo los puede ver la web; el teléfono abre esa misma pantalla en el navegador',
+  },
   {
     par: 'components/CategoriesContext.tsx',
     textos: ['No se pudieron cargar las categorías. Revisá la conexión.'],

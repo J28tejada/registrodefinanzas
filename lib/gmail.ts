@@ -1,4 +1,5 @@
 import { google } from 'googleapis';
+import { aTexto } from './correos/leer';
 
 const SCOPES = ['https://www.googleapis.com/auth/gmail.readonly'];
 
@@ -33,99 +34,118 @@ export async function getUserEmail(accessToken: string): Promise<string> {
   return data.email ?? '';
 }
 
-interface EmailMessage {
+/** Un correo tal como lo necesita el lector: remitente, asunto, cuerpo en texto y cuándo llegó. */
+export interface CorreoDeGmail {
   id: string;
-  subject: string;
-  from: string;
-  date: string;
-  body: string;
+  de: string;
+  asunto: string;
+  texto: string;
+  recibido: string;
 }
 
-export async function fetchBankEmails(
-  accessToken: string,
-  refreshToken: string | null,
-): Promise<EmailMessage[]> {
+/**
+ * Los avisos de los bancos, sin la publicidad.
+ *
+ * Los tres bancos que se leen con reglas van por remitente; el resto, por las
+ * palabras del asunto, para que la IA de respaldo tenga qué leer de un banco
+ * nuevo. Sin las promociones de Gmail: ahí van las ofertas, nunca un aviso.
+ */
+const CONSULTA_DE_AVISOS = [
+  '-category:promotions',
+  '{from:popularenlinea.com from:banreservas.com from:qik.do from:qik.com.do',
+  'subject:consumo subject:transacción subject:transaccion subject:retiro subject:depósito',
+  'subject:deposito subject:transferencia subject:compra subject:cargo}',
+].join(' ');
+
+/** Google dejó de aceptar el permiso: hay que volver a conectar. */
+export class PermisoVencido extends Error {}
+
+/**
+ * Los avisos de los últimos `dias` que todavía no se guardaron.
+ *
+ * Primero solo los ids, que son baratos, y se descartan los ya vistos: así
+ * revisar cada pocas horas no vuelve a bajar entero cada correo del mes.
+ * `alRenovar` recibe el token nuevo cuando Google lo renueva, para guardarlo.
+ */
+export async function buscarAvisos(
+  conexion: { access_token: string; refresh_token: string | null },
+  dias: number,
+  yaVistos: (ids: string[]) => Promise<Set<string>>,
+  alRenovar?: (token: string, vence: number | null) => Promise<void>,
+  maximo = 60,
+): Promise<CorreoDeGmail[]> {
   const client = getOAuthClient();
   client.setCredentials({
-    access_token: accessToken,
-    refresh_token: refreshToken ?? undefined,
+    access_token: conexion.access_token,
+    refresh_token: conexion.refresh_token ?? undefined,
   });
-
+  if (alRenovar) {
+    client.on('tokens', t => {
+      if (t.access_token) alRenovar(t.access_token, t.expiry_date ?? null).catch(() => {});
+    });
+  }
   const gmail = google.gmail({ version: 'v1', auth: client });
 
-  // Search bank/transaction notification emails from last 30 days
-  const query = [
-    'newer_than:30d',
-    '(',
-    'subject:transacción OR subject:transaccion',
-    'OR subject:cargo',
-    'OR subject:compra',
-    'OR subject:pago',
-    'OR subject:transferencia',
-    'OR subject:retiro',
-    'OR subject:deposito OR subject:depósito',
-    'OR subject:débito OR subject:debito',
-    'OR subject:crédito OR subject:credito',
-    'OR subject:"notificación de" OR subject:"notificacion de"',
-    ')',
-  ].join(' ');
-
-  const listRes = await gmail.users.messages.list({
-    userId: 'me',
-    q: query,
-    maxResults: 30,
-  });
-
-  const messages = listRes.data.messages ?? [];
-  const emails: EmailMessage[] = [];
-
-  for (const msg of messages.slice(0, 20)) {
-    try {
-      const full = await gmail.users.messages.get({
-        userId: 'me',
-        id: msg.id!,
-        format: 'full',
+  try {
+    const ids: string[] = [];
+    let pageToken: string | undefined;
+    do {
+      const { data } = await gmail.users.messages.list({
+        userId: 'me', q: `newer_than:${dias}d ${CONSULTA_DE_AVISOS}`, maxResults: 100, pageToken,
       });
+      ids.push(...(data.messages ?? []).map(m => m.id!).filter(Boolean));
+      pageToken = data.nextPageToken ?? undefined;
+    } while (pageToken && ids.length < 300);
 
-      const headers = full.data.payload?.headers ?? [];
-      const subject = headers.find(h => h.name === 'Subject')?.value ?? '';
-      const from = headers.find(h => h.name === 'From')?.value ?? '';
-      const date = headers.find(h => h.name === 'Date')?.value ?? '';
+    const vistos = await yaVistos(ids);
+    const nuevos = ids.filter(id => !vistos.has(id)).slice(0, maximo);
 
-      const body = extractBody(full.data.payload as Record<string, unknown> | undefined);
-
-      if (body.trim().length > 0) {
-        emails.push({ id: msg.id!, subject, from, date, body: body.slice(0, 3000) });
+    const correos: CorreoDeGmail[] = [];
+    for (const id of nuevos) {
+      try {
+        const { data } = await gmail.users.messages.get({ userId: 'me', id, format: 'full' });
+        const headers = data.payload?.headers ?? [];
+        const encabezado = (n: string) => headers.find(h => h.name?.toLowerCase() === n)?.value ?? '';
+        correos.push({
+          id,
+          de: encabezado('from'),
+          asunto: encabezado('subject'),
+          texto: cuerpo(data.payload as Parte | undefined),
+          recibido: new Date(Number(data.internalDate ?? Date.now())).toISOString(),
+        });
+      } catch {
+        // Un correo que no se pudo bajar se intenta en la próxima revisión.
       }
-    } catch {
-      // skip emails that fail to parse
     }
+    return correos;
+  } catch (err) {
+    if (/invalid_grant|invalid_token|unauthorized_client/i.test(String((err as Error)?.message ?? err))) {
+      throw new PermisoVencido('Google pide volver a conectar el correo.');
+    }
+    throw err;
   }
-
-  return emails;
 }
 
-function extractBody(payload: Record<string, unknown> | undefined | null): string {
-  if (!payload) return '';
+interface Parte {
+  mimeType?: string | null;
+  body?: { data?: string | null } | null;
+  parts?: Parte[] | null;
+}
 
-  const parts = payload.parts as Record<string, unknown>[] | undefined;
-  if (parts) {
-    for (const part of parts) {
-      if (part.mimeType === 'text/plain') {
-        const data = (part.body as Record<string, unknown>)?.data as string;
-        if (data) return Buffer.from(data, 'base64').toString('utf-8');
-      }
-    }
-    for (const part of parts) {
-      const text = extractBody(part as Record<string, unknown>);
-      if (text) return text;
-    }
-  }
+const decodificar = (data: string) => Buffer.from(data, 'base64url').toString('utf-8');
 
-  const body = payload.body as Record<string, unknown> | undefined;
-  if (body?.data) {
-    return Buffer.from(body.data as string, 'base64').toString('utf-8');
-  }
-
-  return '';
+/**
+ * El cuerpo en texto: el text/plain si viene, si no el HTML pasado a texto.
+ * Banreservas y Qik mandan solo HTML; el Popular manda los dos.
+ */
+function cuerpo(parte: Parte | undefined | null): string {
+  if (!parte) return '';
+  const todas: Parte[] = [];
+  const juntar = (p: Parte) => { todas.push(p); (p.parts ?? []).forEach(juntar); };
+  juntar(parte);
+  const plano = todas.find(p => p.mimeType === 'text/plain' && p.body?.data);
+  if (plano) return decodificar(plano.body!.data!);
+  const html = todas.find(p => p.mimeType === 'text/html' && p.body?.data);
+  if (html) return aTexto(decodificar(html.body!.data!));
+  return parte.body?.data ? aTexto(decodificar(parte.body.data)) : '';
 }

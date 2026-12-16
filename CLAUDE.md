@@ -116,6 +116,26 @@ Postgres 16 local con `dblink`; en una Mac,
 Si algo falla, se arregla; no se silencia. Las diferencias visuales ya
 aceptadas están en `scripts/diferencias-conocidas.json`, cada una con su motivo.
 
+## El correo: avisos por confirmar
+
+Los avisos de los bancos que llegan a Gmail quedan en `email_movimientos`
+(0025) hasta que la persona los anota o los descarta; nada entra a los
+movimientos sin confirmar.
+
+- `lib/correos/leer.ts` lee con reglas, sin IA, los moldes de Popular,
+  Banreservas y Qik. Lo que ninguna regla entiende va a la IA de respaldo
+  (`escanear.ts`, solo servidor), que se marca `leido_por = 'ia'` para revisar.
+  Un banco nuevo es una regla nueva con su prueba en
+  `scripts/pruebas/correos.prueba.ts`, con un aviso **inventado** que copie el
+  molde del real.
+- Se revisa cada 3 horas con `.github/workflows/correo.yml`, que llama a
+  `/api/email/cron` con `CRON_SECRET` (el mismo valor en Vercel y en los
+  secretos del repo; sin él no corre). Además, abrir el tablero o Correo revisa
+  si la última revisión es vieja.
+- "Anotar" abre el modal de siempre ya lleno (`borradorDelCorreo`), y al
+  guardarlo el aviso queda enlazado al movimiento. El origen es `'ai'`, el que
+  la importación del estado de cuenta ya reconoce para no duplicar.
+
 ## El widget del iPhone
 
 `mobile/widgets/RegistroRapido.tsx` (con `expo-widgets`) pone en la pantalla de

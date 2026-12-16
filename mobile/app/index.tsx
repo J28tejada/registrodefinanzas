@@ -8,6 +8,7 @@ import ResumenDelMes from '../componentes/ResumenDelMes';
 import BarraDePresupuesto from '../componentes/BarraDePresupuesto';
 import ListaDeMovimientos from '../componentes/ListaDeMovimientos';
 import AvisosDeTarjeta from '../componentes/AvisosDeTarjeta';
+import AvisoDelCorreo from '../componentes/AvisoDelCorreo';
 import { useCuenta } from '../componentes/ContextoDeCuenta';
 import { useSesion } from '../componentes/ContextoDeSesion';
 import { useAjustes, useFormatters } from '../componentes/ContextoDeAjustes';
@@ -182,6 +183,7 @@ export default function Tablero() {
           de pago que se pasa cuesta un cargo por mora, y eso urge más que saber
           cuánto se gastó. */}
       <AvisosDeTarjeta avisos={avisos} />
+      <AvisoDelCorreo />
 
       {cargando ? (
         <View className="bg-hundido rounded-xl h-36" />

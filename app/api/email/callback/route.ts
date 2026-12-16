@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { exchangeCodeForTokens, getUserEmail } from '@/lib/gmail';
-import { saveEmailConnection } from '@/lib/db';
+import { marcarEscaneoDelCorreo, saveEmailConnection } from '@/lib/db';
 import { requireDb } from '@/lib/supabase/session';
 
 export const dynamic = 'force-dynamic';
@@ -28,6 +28,8 @@ export async function GET(req: NextRequest) {
       refresh_token: tokens.refresh_token ?? null,
       token_expiry: tokens.expiry_date ?? null,
     });
+    // Reconectar es justamente lo que pedía el aviso de permiso vencido.
+    await marcarEscaneoDelCorreo(db, { necesita_reconectar: false });
 
     return NextResponse.redirect(`${appUrl}/email?connected=1`);
   } catch (err) {

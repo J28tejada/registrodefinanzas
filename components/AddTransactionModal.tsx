@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { X, Loader2, CheckCircle2, AlertCircle, ChevronDown, Plus } from 'lucide-react';
-import { Transaction, TransactionType, TransactionScope, AIInterpretation, LEDGER_COLOR_MAP, Card, CARD_GROUPS } from '@/lib/types';
+import { BorradorDeMovimiento, Transaction, TransactionType, TransactionScope, AIInterpretation, LEDGER_COLOR_MAP, Card, CARD_GROUPS } from '@/lib/types';
 import { useCategories } from './CategoriesContext';
 import CategoryIcon from './CategoryIcon';
 import { useLedger } from './LedgerContext';
@@ -12,10 +12,13 @@ import VoiceInput from './VoiceInput';
 interface AddTransactionModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: () => void;
+  /** Con el movimiento creado, si era uno nuevo. */
+  onSave: (tx?: Transaction) => void;
   editingTransaction?: Transaction | null;
   /** Con qué tipo arranca uno nuevo. Los atajos de /nuevo lo abren ya en ingreso. */
   tipoInicial?: TransactionType;
+  /** Lo que el nuevo trae ya puesto: un aviso del correo que se confirma. */
+  borradorInicial?: BorradorDeMovimiento | null;
 }
 
 interface FormData {
@@ -32,7 +35,7 @@ interface FormData {
 }
 
 export default function AddTransactionModal({
-  isOpen, onClose, onSave, editingTransaction, tipoInicial = 'expense',
+  isOpen, onClose, onSave, editingTransaction, tipoInicial = 'expense', borradorInicial = null,
 }: AddTransactionModalProps) {
   const { currentLedger, ledgers, setSelectorOpen } = useLedger();
   const {
@@ -95,12 +98,17 @@ export default function AddTransactionModal({
         card_id: editingTransaction.card_id ?? '',
       });
     } else {
-      setForm({ ...defaultForm, date: fmt.today(), ledger_id: currentLedger?.id ?? (ledgers[0]?.id ?? '') });
+      const b = borradorInicial ?? {};
+      setForm({
+        ...defaultForm, date: b.date ?? fmt.today(), ledger_id: currentLedger?.id ?? (ledgers[0]?.id ?? ''),
+        amount: b.amount ?? '', description: b.description ?? '', category: b.category ?? '',
+        subcategory: b.subcategory ?? '', card_id: b.card_id ?? '',
+      });
     }
     setInterpretation(null);
     setError('');
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingTransaction, isOpen, currentLedger, ledgers.length, tipoInicial]);
+  }, [editingTransaction, isOpen, currentLedger, ledgers.length, tipoInicial, borradorInicial]);
 
   const handleVoiceTranscript = async (text: string) => {
     setInterpreting(true);
@@ -172,11 +180,11 @@ export default function AddTransactionModal({
           // El texto acompaña a la FK: si más adelante se borra la tarjeta, el
           // movimiento conserva con qué se pagó.
           payment_method: cardId ? (cards.find(c => c.id === cardId)?.name ?? null) : null,
-          source: interpretation ? 'voice' : 'manual',
+          source: borradorInicial?.source ?? (interpretation ? 'voice' : 'manual'),
         }),
       });
       if (!res.ok) throw new Error('Error al guardar');
-      onSave();
+      onSave(editingTransaction ? undefined : await res.json() as Transaction);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al guardar');

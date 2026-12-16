@@ -82,7 +82,7 @@ export default function RaizDelLayout() {
  */
 function ModalGlobalDeMovimiento() {
   const {
-    globalAddOpen, setGlobalAddOpen, movimientoEnEdicion, tipoNuevo,
+    globalAddOpen, setGlobalAddOpen, movimientoEnEdicion, tipoNuevo, borradorNuevo, avisarNuevoGuardado,
     notifyTransactionSaved, refreshLedgers,
   } = useCuenta();
   if (!globalAddOpen) return null;
@@ -90,9 +90,10 @@ function ModalGlobalDeMovimiento() {
     <ModalDeMovimiento
       visible={globalAddOpen}
       onClose={() => setGlobalAddOpen(false)}
-      onGuardado={() => { notifyTransactionSaved(); refreshLedgers(); }}
+      onGuardado={tx => { notifyTransactionSaved(); refreshLedgers(); if (tx) avisarNuevoGuardado(tx); }}
       editando={movimientoEnEdicion}
       tipoInicial={tipoNuevo}
+      borradorInicial={borradorNuevo}
     />
   );
 }

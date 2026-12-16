@@ -2,170 +2,163 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import {
-  AlertCircle, CheckCircle2, Download, Loader2, Mail, RefreshCw, Unlink,
+  AlertCircle, AlertTriangle, ArrowDownLeft, ArrowUpRight, Banknote, CheckCircle2, Info, Loader2, Mail,
+  RefreshCw, ShoppingBag, Unlink,
 } from 'lucide-react-native';
 import Texto from '../componentes/Texto';
 import Pantalla from '../componentes/Pantalla';
-import Selector from '../componentes/Selector';
-import CampoDeFecha from '../componentes/CampoDeFecha';
 import { useCuenta } from '../componentes/ContextoDeCuenta';
+import { useCategorias } from '../componentes/ContextoDeCategorias';
 import { useSesion } from '../componentes/ContextoDeSesion';
 import { useFormatters } from '../componentes/ContextoDeAjustes';
 import { db } from '../lib/datos';
 import { BASE, FALTA_LA_API, hayApi, llamarApi } from '../lib/api';
-import { createTransaction } from '@compartido/db';
-import { EmailTransaction, LEDGER_COLOR_MAP } from '@compartido/types';
+import {
+  getAprendidoDelCorreo, getCards, getCorreosPorConfirmar, getEstadoDelCorreo, marcarCorreo,
+  type EstadoDelCorreo,
+} from '@compartido/db';
+import type { Card } from '@compartido/types';
+import type { Aprendido } from '@compartido/extractos/tipos';
+import type { TipoDeCorreo } from '@compartido/correos/leer';
+import { borradorDelCorreo, tipoDeMovimiento, type CorreoPorConfirmar } from '@compartido/correos/sugerir';
+import { leerCambioDeCorreo } from '@compartido/correos-campos';
+import { CORREO, metaDe, pistasDe, textoRevisado, tituloPorConfirmar } from '@compartido/correos/textos';
 import { useColores } from '../lib/colores';
 
-interface Fila extends EmailTransaction {
-  selected: boolean;
-  ledger_id: string;
-  date_override: string;
-}
+/** Más vieja que esto, la revisión se hace sola al abrir: el cron de 3 horas puede no estar configurado. */
+const REVISAR_SI_PASO_MS = 60 * 60 * 1000;
 
-const VENTAJAS = [
-  'Detecta correos de tu banco automáticamente',
-  'La IA extrae monto, descripción y categoría',
-  'Tú decides qué importar antes de guardar',
-  'Solo lectura — no se envía ni modifica nada',
-];
+const ICONO: Record<TipoDeCorreo, typeof ShoppingBag> = {
+  consumo: ShoppingBag,
+  retiro: Banknote,
+  deposito: ArrowDownLeft,
+  transferencia_recibida: ArrowDownLeft,
+  transferencia_enviada: ArrowUpRight,
+};
 
 /**
  * El gemelo de app/email/page.tsx.
  *
- * Una diferencia de fondo, y es la única: CONECTAR Gmail se hace en el
- * navegador, no acá. El permiso se lo da Google a la app web —es su dominio el
- * que está registrado como destino del OAuth—, y el token queda guardado del
- * lado del servidor, atado al usuario. Así que el teléfono abre esa pantalla en
- * el navegador del sistema y, al volver, pregunta de nuevo el estado: la cuenta
- * ya quedó conectada para los dos lados.
- *
- * Todo lo demás sí es de acá: escanear, revisar lo que encontró y elegir qué
- * importar. Y la importación va derecho a la base con `createTransaction`, la
- * misma función que usa la ruta de la web.
+ * Dos cosas pasan por la web y no por la base, las dos porque piden la clave
+ * de Google, que vive en el servidor: CONECTAR (se abre la pantalla de la web
+ * en el navegador del sistema, porque es su dominio el que Google tiene
+ * registrado) y REVISAR el correo. Todo lo demás —el estado, la lista, anotar y
+ * descartar— va directo a la base con las mismas funciones de `lib/db.ts`.
  */
 export default function Correo() {
   const paleta = useColores();
-  const { ledgers, refreshLedgers } = useCuenta();
+  const { nuevoMovimiento, refreshLedgers } = useCuenta();
+  const { categorias } = useCategorias();
   const { session } = useSesion();
   const fmt = useFormatters();
   const usuario = session?.user?.id;
 
-  const [connected, setConnected] = useState(false);
-  const [connectedEmail, setConnectedEmail] = useState('');
-  const [scanning, setScanning] = useState(false);
-  const [rows, setRows] = useState<Fila[]>([]);
-  const [scannedCount, setScannedCount] = useState<number | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{ ok: number; fail: number } | null>(null);
+  const [estado, setEstado] = useState<EstadoDelCorreo | null>(null);
+  const [revisando, setRevisando] = useState(false);
+  const [correos, setCorreos] = useState<CorreoPorConfirmar[]>([]);
+  const [aprendido, setAprendido] = useState<Aprendido[]>([]);
+  const [cards, setCards] = useState<Card[]>([]);
+  const [ocupado, setOcupado] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [statusLoaded, setStatusLoaded] = useState(false);
 
-  const defaultLedgerId = ledgers[0]?.id ?? '';
-
-  const loadStatus = useCallback(async () => {
-    if (!hayApi) { setError(FALTA_LA_API); setStatusLoaded(true); return; }
+  const cargarEstado = useCallback(async (): Promise<EstadoDelCorreo | null> => {
+    if (!usuario) return null;
     try {
-      const res = await llamarApi('/api/email/status');
-      const data = await res.json();
-      setConnected(Boolean(data.connected));
-      setConnectedEmail(data.email ?? '');
+      const e = await getEstadoDelCorreo(db(usuario));
+      setEstado(e);
+      return e;
     } catch {
-      setConnected(false);
-    } finally {
-      setStatusLoaded(true);
+      setEstado({ conectado: false, email: null, ultimoEscaneo: null, necesitaReconectar: false, pendientes: 0 });
+      return null;
     }
-  }, []);
+  }, [usuario]);
 
-  useEffect(() => { loadStatus(); }, [loadStatus]);
+  const cargarCorreos = useCallback(async () => {
+    if (!usuario) return;
+    const d = db(usuario);
+    const [lista, aprendidos] = await Promise.all([getCorreosPorConfirmar(d), getAprendidoDelCorreo(d)]);
+    setCorreos(lista);
+    setAprendido(aprendidos);
+  }, [usuario]);
+
+  const revisar = useCallback(async () => {
+    if (!hayApi) { setError(FALTA_LA_API); return; }
+    setRevisando(true);
+    setError('');
+    try {
+      const res = await llamarApi('/api/email/scan', { method: 'POST' });
+      if (!res.ok) throw new Error();
+      await Promise.all([cargarEstado(), cargarCorreos()]);
+    } catch {
+      setError(CORREO.errorDeRevision);
+    } finally {
+      setRevisando(false);
+    }
+  }, [cargarEstado, cargarCorreos]);
+
+  // Al abrir: el estado, la lista, y una revisión si la última es vieja.
+  useEffect(() => {
+    if (!usuario) return;
+    (async () => {
+      const e = await cargarEstado();
+      if (!e?.conectado) return;
+      await cargarCorreos().catch(() => {});
+      const vieja = !e.ultimoEscaneo || Date.now() - new Date(e.ultimoEscaneo).getTime() > REVISAR_SI_PASO_MS;
+      if (vieja && !e.necesitaReconectar && e.pendientes !== null && hayApi) revisar();
+    })();
+    getCards(db(usuario)).then(setCards).catch(() => {});
+  }, [usuario, cargarEstado, cargarCorreos, revisar]);
 
   const conectar = async () => {
     setError('');
     if (!hayApi) { setError(FALTA_LA_API); return; }
-    // Vuelve cuando el usuario cierra el navegador; ahí se vuelve a preguntar.
+    // Vuelve cuando la persona cierra el navegador; ahí se vuelve a preguntar.
     await WebBrowser.openBrowserAsync(`${BASE}/email`);
-    await loadStatus();
+    const e = await cargarEstado();
+    if (e?.conectado) await cargarCorreos().catch(() => {});
   };
 
   const desconectar = () => {
-    Alert.alert('¿Desconectar la cuenta de correo?', undefined, [
-      { text: 'Cancelar', style: 'cancel' },
+    const botones = [
+      { text: 'Cancelar', style: 'cancel' as const },
       {
-        text: 'Desconectar', style: 'destructive',
+        text: CORREO.desconectar, style: 'destructive' as const,
         onPress: async () => {
           await llamarApi('/api/email/disconnect', { method: 'POST' });
-          setConnected(false);
-          setConnectedEmail('');
-          setRows([]);
-          setScannedCount(null);
+          setCorreos([]);
+          await cargarEstado();
         },
       },
-    ]);
+    ];
+    Alert.alert(CORREO.confirmarDesconectar, undefined, botones);
   };
 
-  const escanear = async () => {
-    setScanning(true);
-    setError('');
-    setRows([]);
-    setScannedCount(null);
-    setImportResult(null);
-    try {
-      const res = await llamarApi('/api/email/scan');
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Error al escanear');
-      setScannedCount(data.total_scanned);
-      setRows((data.transactions as EmailTransaction[]).map(t => ({
-        ...t,
-        selected: true,
-        ledger_id: defaultLedgerId,
-        date_override: fmt.today(),
-      })));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al escanear correos');
-    } finally {
-      setScanning(false);
-    }
-  };
-
-  const importar = async () => {
+  const marcar = async (id: string, cuerpo: Record<string, unknown>) => {
     if (!usuario) return;
-    const aImportar = rows.filter(r => r.selected && r.amount && r.type && r.description);
-    if (aImportar.length === 0) return;
-
-    setImporting(true);
-    setError('');
-    let ok = 0, fail = 0;
-
-    const cuenta = ledgers.find(l => l.id === aImportar[0].ledger_id);
-    const scope = cuenta?.type ?? 'personal';
-
-    for (const fila of aImportar) {
-      try {
-        await createTransaction(db(usuario), {
-          ledger_id: fila.ledger_id || null,
-          type: fila.type!,
-          scope,
-          amount: fila.amount!,
-          category: fila.category ?? 'Otros',
-          description: fila.description!,
-          date: fila.date_override,
-          source: 'ai',
-        });
-        ok++;
-      } catch {
-        fail++;
-      }
-    }
-
-    await refreshLedgers();
-    setImportResult({ ok, fail });
-    setRows(previas => previas.map(r => r.selected ? { ...r, selected: false } : r));
-    setImporting(false);
+    const leido = leerCambioDeCorreo(cuerpo);
+    if (!leido.ok) throw new Error(leido.error);
+    await marcarCorreo(db(usuario), id, leido.cambio);
+    setCorreos(cs => cs.filter(c => c.id !== id));
+    setEstado(e => e && e.pendientes ? { ...e, pendientes: e.pendientes - 1 } : e);
   };
 
-  const seleccionadas = rows.filter(r => r.selected).length;
+  // El formulario de siempre, ya lleno: lo que se guarda ahí es lo que se anota.
+  const anotar = (c: CorreoPorConfirmar) => {
+    const { tipo, borrador } = borradorDelCorreo(c, categorias, aprendido, cards);
+    nuevoMovimiento(tipo, borrador, tx => {
+      marcar(c.id, { estado: 'anotado', transaction_id: tx.id }).catch(() => cargarCorreos());
+      refreshLedgers();
+    });
+  };
 
-  if (!statusLoaded) {
+  const descartar = async (c: CorreoPorConfirmar) => {
+    setOcupado(c.id);
+    try { await marcar(c.id, { estado: 'descartado' }); }
+    catch { setError(CORREO.errorDeRevision); }
+    finally { setOcupado(null); }
+  };
+
+  if (!estado) {
     return (
       <View className="flex-1 items-center justify-center">
         <Loader2 size={24} color={paleta.tinta2} />
@@ -176,8 +169,8 @@ export default function Correo() {
   return (
     <Pantalla className="gap-6" keyboardShouldPersistTaps="handled">
       <View>
-        <Texto className="text-xl font-semibold text-tinta">Correo electrónico</Texto>
-        <Texto className="text-tinta-2 text-sm">Importa transacciones desde correos bancarios</Texto>
+        <Texto className="text-xl font-semibold text-tinta">{CORREO.titulo}</Texto>
+        <Texto className="text-tinta-2 text-sm">{CORREO.subtitulo}</Texto>
       </View>
 
       {error ? (
@@ -187,24 +180,22 @@ export default function Correo() {
         </View>
       ) : null}
 
-      {!connected ? (
+      {!estado.conectado ? (
         <View className="bg-panel border border-t-borde-luz border-linea rounded-2xl p-5 gap-5">
           <View className="flex-row items-center gap-3">
             <View className="w-12 h-12 bg-hundido rounded-xl items-center justify-center">
               <Mail size={24} color={paleta.tinta2} />
             </View>
             <View className="flex-1">
-              <Texto className="font-semibold text-tinta">Conectar Gmail</Texto>
-              <Texto className="text-sm text-tinta-2">
-                Escanea tus correos bancarios y extrae gastos automáticamente con IA
-              </Texto>
+              <Texto className="font-semibold text-tinta">{CORREO.conectarTitulo}</Texto>
+              <Texto className="text-sm text-tinta-2">{CORREO.conectarTexto}</Texto>
             </View>
           </View>
 
           <View className="gap-2">
-            {VENTAJAS.map(item => (
-              <View key={item} className="flex-row items-center gap-2">
-                <CheckCircle2 size={16} color={paleta.acento} />
+            {CORREO.conectarPuntos.map(item => (
+              <View key={item} className="flex-row items-start gap-2">
+                <View className="mt-0.5"><CheckCircle2 size={16} color={paleta.tinta3} /></View>
                 <Texto className="text-sm text-tinta-2 flex-1">{item}</Texto>
               </View>
             ))}
@@ -215,190 +206,106 @@ export default function Correo() {
             className="w-full py-3 bg-primario active:bg-primario/85 rounded-lg flex-row items-center justify-center gap-2"
           >
             <Mail size={16} color={paleta.sobrePrimario} />
-            <Texto className="text-sobre-primario text-sm font-medium">Conectar con Gmail</Texto>
+            <Texto className="text-sobre-primario text-sm font-medium">{CORREO.conectarBoton}</Texto>
           </Pressable>
-          <Texto className="text-xs text-tinta-2">
-            El permiso se da en el navegador, porque es la app web la que Google tiene registrada.
-            Al volver acá la cuenta ya queda conectada para los dos lados.
-          </Texto>
         </View>
       ) : (
         <>
-          {/* La cuenta conectada */}
-          <View className="bg-panel border border-t-borde-luz border-linea rounded-2xl p-4 flex-row items-center gap-3">
-            <View className="w-10 h-10 bg-hundido rounded-lg items-center justify-center">
-              <Mail size={20} color={paleta.tinta2} />
-            </View>
-            <View className="flex-1">
-              <Texto className="text-sm font-medium text-tinta" numberOfLines={1}>{connectedEmail}</Texto>
-              <View className="flex-row items-center gap-1">
-                <CheckCircle2 size={12} color={paleta.acento} />
-                <Texto className="text-xs text-acento">Conectado</Texto>
+          <View className="bg-panel border border-t-borde-luz border-linea rounded-2xl p-4 gap-3">
+            <View className="flex-row items-center gap-3">
+              <View className="w-10 h-10 bg-hundido rounded-lg items-center justify-center">
+                <Mail size={20} color={paleta.tinta2} />
               </View>
-            </View>
-            <Pressable onPress={desconectar} accessibilityLabel="Desconectar" className="p-2">
-              <Unlink size={16} color={paleta.tinta2} />
-            </Pressable>
-          </View>
-
-          <Pressable
-            onPress={escanear}
-            disabled={scanning}
-            style={scanning ? { opacity: 0.5 } : undefined}
-            className="w-full py-3 bg-primario active:bg-primario/85 rounded-lg flex-row items-center justify-center gap-2"
-          >
-            {scanning ? <Loader2 size={16} color={paleta.sobrePrimario} /> : <RefreshCw size={16} color={paleta.sobrePrimario} />}
-            <Texto className="text-sobre-primario text-sm font-medium">
-              {scanning ? 'Escaneando correos...' : 'Escanear últimos 30 días'}
-            </Texto>
-          </Pressable>
-
-          {importResult ? (
-            <View className="flex-row items-center gap-2 bg-acento/10 border border-acento/20 rounded-xl px-4 py-3">
-              <CheckCircle2 size={16} color={paleta.acento} />
-              <Texto className="text-acento text-sm flex-1">
-                {importResult.ok} transacciones importadas
-                {importResult.fail > 0 ? ` · ${importResult.fail} fallaron` : ''}
-              </Texto>
-            </View>
-          ) : null}
-
-          {scannedCount !== null && rows.length === 0 && !scanning ? (
-            <View className="items-center py-10">
-              <View style={{ opacity: 0.3 }}><Mail size={40} color={paleta.tinta2} /></View>
-              <Texto className="text-tinta-2 mt-3">No se encontraron correos de transacciones</Texto>
-              <Texto className="text-xs text-tinta-2 mt-1">Se escanearon {scannedCount} correos bancarios</Texto>
-            </View>
-          ) : null}
-
-          {rows.length > 0 ? (
-            <View className="gap-3">
-              <View className="flex-row items-center justify-between">
-                <Texto className="text-sm font-medium text-tinta flex-1">
-                  {rows.length} transacciones detectadas
-                  {scannedCount !== null ? (
-                    <Texto className="text-sm text-tinta-2"> · de {scannedCount} correos</Texto>
-                  ) : null}
-                </Texto>
-                <View className="flex-row gap-2">
-                  <Pressable onPress={() => setRows(r => r.map(x => ({ ...x, selected: true })))}>
-                    <Texto className="text-xs text-tinta-2">Seleccionar todo</Texto>
-                  </Pressable>
-                  <Texto className="text-xs text-tinta-3">·</Texto>
-                  <Pressable onPress={() => setRows(r => r.map(x => ({ ...x, selected: false })))}>
-                    <Texto className="text-xs text-tinta-2">Ninguno</Texto>
-                  </Pressable>
-                </View>
+              <View className="flex-1">
+                <Texto className="text-sm font-medium text-tinta" numberOfLines={1}>{estado.email}</Texto>
+                <Texto className="text-xs text-tinta-2">{textoRevisado(estado.ultimoEscaneo, Date.now())}</Texto>
               </View>
-
-              <View className="gap-2">
-                {rows.map((row, i) => {
-                  const cuenta = ledgers.find(l => l.id === row.ledger_id);
-                  const color = cuenta ? LEDGER_COLOR_MAP[cuenta.color] : null;
-                  const cambiar = (cambios: Partial<Fila>) =>
-                    setRows(previas => previas.map((r, j) => j === i ? { ...r, ...cambios } : r));
-                  return (
-                    <View
-                      key={row.gmail_message_id}
-                      className={`bg-panel border rounded-xl p-4 ${
-                        row.selected ? 'border-linea-fuerte' : 'border-linea'
-                      }`}
-                      style={row.selected ? undefined : { opacity: 0.5 }}
-                    >
-                      <View className="flex-row items-start gap-3">
-                        {/* El checkbox se dibuja a mano: en React Native no existe. */}
-                        <Pressable
-                          onPress={() => cambiar({ selected: !row.selected })}
-                          accessibilityRole="checkbox"
-                          accessibilityState={{ checked: row.selected }}
-                          className={`w-4 h-4 mt-1 rounded border items-center justify-center ${
-                            row.selected ? 'bg-primario border-primario' : 'border-linea-fuerte'
-                          }`}
-                        >
-                          {row.selected ? <CheckCircle2 size={12} color={paleta.sobrePrimario} /> : null}
-                        </Pressable>
-
-                        <View className="flex-1 gap-3">
-                          <View className="flex-row items-start justify-between gap-2">
-                            <View className="flex-1">
-                              <Texto className="text-sm font-medium text-tinta" numberOfLines={1}>
-                                {row.description}
-                              </Texto>
-                              <Texto className="text-xs text-tinta-2 mt-0.5" numberOfLines={1}>
-                                {row.subject}
-                              </Texto>
-                            </View>
-                            <Texto className={`text-sm font-medium ${
-                              row.type === 'income' ? 'text-acento' : 'text-tinta'
-                            }`} style={{ fontVariant: ['tabular-nums'] }}>
-                              {row.type === 'income' ? '+' : '−'}{fmt.money(row.amount ?? 0)}
-                            </Texto>
-                          </View>
-
-                          <View className="flex-row gap-2">
-                            <View className="flex-1 gap-1">
-                              <Texto className="text-xs text-tinta-2">Fecha</Texto>
-                              <CampoDeFecha
-                                value={row.date_override}
-                                onChange={v => cambiar({ date_override: v })}
-                                className="w-full bg-hundido border border-linea-fuerte rounded-lg px-2 py-1.5"
-                              />
-                            </View>
-                            {ledgers.length > 0 ? (
-                              <View className="flex-1 gap-1">
-                                <Texto className="text-xs text-tinta-2">Cuenta</Texto>
-                                <Selector
-                                  value={row.ledger_id}
-                                  opciones={[
-                                    { valor: '', etiqueta: 'Sin cuenta' },
-                                    ...ledgers.map(l => ({
-                                      valor: l.id,
-                                      etiqueta: l.name,
-                                      color: LEDGER_COLOR_MAP[l.color]?.main,
-                                    })),
-                                  ]}
-                                  onChange={v => cambiar({ ledger_id: v })}
-                                  titulo="Cuenta"
-                                />
-                              </View>
-                            ) : null}
-                          </View>
-
-                          <View className="flex-row items-center gap-2">
-                            {row.category ? (
-                              <View className="px-2 py-0.5 bg-hundido rounded-md">
-                                <Texto className="text-xs text-tinta-2">{row.category}</Texto>
-                              </View>
-                            ) : null}
-                            <Texto className="text-xs text-tinta-3">
-                              {Math.round((row.confidence ?? 0) * 100)}% confianza
-                            </Texto>
-                            {color ? (
-                              <View className="w-3 h-3 rounded-sm" style={{ backgroundColor: color.main }} />
-                            ) : null}
-                          </View>
-                        </View>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-
               <Pressable
-                onPress={importar}
-                disabled={importing || seleccionadas === 0}
-                style={importing || seleccionadas === 0 ? { opacity: 0.5 } : undefined}
-                className="w-full py-3 bg-primario active:bg-primario/85 rounded-lg flex-row items-center justify-center gap-2"
+                onPress={revisar}
+                disabled={revisando || estado.necesitaReconectar}
+                style={revisando || estado.necesitaReconectar ? { opacity: 0.5 } : undefined}
+                className="flex-row items-center gap-1.5 px-3 py-2 bg-hundido active:bg-presionado rounded-lg"
               >
-                {importing ? <Loader2 size={16} color={paleta.sobrePrimario} /> : <Download size={16} color={paleta.sobrePrimario} />}
-                <Texto className="text-sobre-primario text-sm font-medium">
-                  {importing
-                    ? 'Importando...'
-                    : `Importar ${seleccionadas} transaccion${seleccionadas !== 1 ? 'es' : ''}`}
-                </Texto>
+                {revisando ? <Loader2 size={14} color={paleta.tinta} /> : <RefreshCw size={14} color={paleta.tinta} />}
+                <Texto className="text-xs font-medium text-tinta">{revisando ? CORREO.revisando : CORREO.revisarAhora}</Texto>
+              </Pressable>
+              <Pressable onPress={desconectar} accessibilityLabel={CORREO.desconectar} className="p-2">
+                <Unlink size={16} color={paleta.tinta2} />
               </Pressable>
             </View>
-          ) : null}
+            {estado.necesitaReconectar ? (
+              <View className="flex-row items-center gap-3 bg-aviso/10 rounded-xl px-3 py-2.5">
+                <AlertTriangle size={16} color={paleta.aviso} />
+                <Texto className="flex-1 text-xs text-tinta">{CORREO.reconectarTexto}</Texto>
+                <Pressable onPress={conectar}>
+                  <Texto className="text-xs font-medium text-tinta underline">{CORREO.reconectarBoton}</Texto>
+                </Pressable>
+              </View>
+            ) : null}
+            {estado.pendientes === null ? (
+              <Texto className="text-xs text-aviso">{CORREO.faltaMigracion}</Texto>
+            ) : null}
+          </View>
+
+          <View className="bg-panel border border-t-borde-luz border-linea rounded-2xl">
+            <Texto className="px-4 pt-4 pb-2 text-sm font-semibold text-tinta">{tituloPorConfirmar(correos.length)}</Texto>
+            {correos.length === 0 ? (
+              <View className="px-4 pb-6 pt-2 items-center">
+                <View className="mb-2"><CheckCircle2 size={32} color={paleta.tinta3} /></View>
+                <Texto className="text-sm text-tinta">{CORREO.vacioTitulo}</Texto>
+                <Texto className="text-xs text-tinta-2 mt-1">{CORREO.vacioTexto}</Texto>
+              </View>
+            ) : (
+              correos.map(c => {
+                const Icono = ICONO[c.tipo];
+                const entra = tipoDeMovimiento(c) === 'income';
+                const pistas = pistasDe(c, fmt.date);
+                return (
+                  <View key={c.id} className="flex-row gap-3 px-4 py-3 border-t border-linea">
+                    <View className="w-9 h-9 bg-hundido rounded-lg items-center justify-center">
+                      <Icono size={16} color={paleta.tinta2} />
+                    </View>
+                    <View className="flex-1">
+                      <View className="flex-row items-start justify-between gap-3">
+                        <Texto className="flex-1 text-sm font-medium text-tinta" numberOfLines={1}>{c.descripcion || c.comercio}</Texto>
+                        <Texto
+                          className={`text-sm font-medium ${entra ? 'text-acento' : 'text-tinta'}`}
+                          style={{ fontVariant: ['tabular-nums'] }}
+                        >
+                          {entra ? '+' : '−'}{fmt.money(c.centavos / 100)}
+                        </Texto>
+                      </View>
+                      <Texto className="text-xs text-tinta-2 mt-0.5">{metaDe(c, fmt.date)}</Texto>
+                      {pistas.map(p => (
+                        <View key={p} className="flex-row items-start gap-1.5 mt-1">
+                          <View className="mt-px"><Info size={14} color={paleta.tinta3} /></View>
+                          <Texto className="flex-1 text-xs text-tinta-2">{p}</Texto>
+                        </View>
+                      ))}
+                      <View className="flex-row gap-2 mt-2.5">
+                        <Pressable
+                          onPress={() => anotar(c)}
+                          disabled={ocupado === c.id}
+                          style={ocupado === c.id ? { opacity: 0.5 } : undefined}
+                          className="px-3 py-1.5 bg-primario active:bg-primario/85 rounded-lg"
+                        >
+                          <Texto className="text-xs font-medium text-sobre-primario">{CORREO.anotar}</Texto>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => descartar(c)}
+                          disabled={ocupado === c.id}
+                          style={ocupado === c.id ? { opacity: 0.5 } : undefined}
+                          className="px-3 py-1.5 bg-hundido active:bg-presionado rounded-lg"
+                        >
+                          <Texto className="text-xs font-medium text-tinta-2">{CORREO.noAnotar}</Texto>
+                        </Pressable>
+                      </View>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </View>
         </>
       )}
     </Pantalla>

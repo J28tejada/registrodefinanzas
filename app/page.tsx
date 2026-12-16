@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { Plus, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
 import MonthSummary from '@/components/MonthSummary';
+import EmailInbox from '@/components/EmailInbox';
 import TransactionList from '@/components/TransactionList';
 import AddTransactionModal from '@/components/AddTransactionModal';
 import BudgetBar from '@/components/BudgetBar';
@@ -183,6 +184,7 @@ export default function DashboardPage() {
           de pago que se pasa cuesta un cargo por mora, y eso urge más que saber
           cuánto se gastó. */}
       <CardAlerts avisos={avisos} />
+      <EmailInbox />
 
       {loading ? (
         <div className="bg-hundido rounded-xl h-36 animate-pulse" />

@@ -14,7 +14,7 @@ import { useFormatters } from './ContextoDeAjustes';
 import { db } from '../lib/datos';
 import { createCategory, createTransaction, getCards, updateTransaction } from '@compartido/db';
 import {
-  Card, CARD_GROUPS, CARD_KIND_LABEL, LEDGER_COLOR_MAP, Transaction, TransactionType,
+  BorradorDeMovimiento, Card, CARD_GROUPS, CARD_KIND_LABEL, LEDGER_COLOR_MAP, Transaction, TransactionType,
 } from '@compartido/types';
 import { useColores } from '../lib/colores';
 import Vidrio from './Vidrio';
@@ -42,14 +42,17 @@ interface Borrador {
  * otra decisión. Por ahora el bloque no aparece, en lugar de aparecer roto.
  */
 export default function ModalDeMovimiento({
-  visible, onClose, onGuardado, editando, tipoInicial = 'expense',
+  visible, onClose, onGuardado, editando, tipoInicial = 'expense', borradorInicial = null,
 }: {
   visible: boolean;
   onClose: () => void;
-  onGuardado: () => void;
+  /** Con el movimiento creado, si era uno nuevo. */
+  onGuardado: (tx?: Transaction) => void;
   editando?: Transaction | null;
   /** Con qué tipo arranca uno nuevo. El widget abre "Ingreso" ya en ingreso. */
   tipoInicial?: TransactionType;
+  /** Lo que el nuevo trae ya puesto: un aviso del correo que se confirma. */
+  borradorInicial?: BorradorDeMovimiento | null;
 }) {
   const paleta = useColores();
   const { currentLedger, ledgers, setSelectorOpen } = useCuenta();
@@ -87,13 +90,18 @@ export default function ModalDeMovimiento({
         card_id: editando.card_id ?? '',
       });
     } else {
-      setForm({ ...vacio, date: fmt.today(), ledger_id: cuentaPorDefecto });
+      const b = borradorInicial ?? {};
+      setForm({
+        ...vacio, date: b.date ?? fmt.today(), ledger_id: cuentaPorDefecto,
+        amount: b.amount ?? '', description: b.description ?? '', category: b.category ?? '',
+        subcategory: b.subcategory ?? '', card_id: b.card_id ?? '',
+      });
     }
     setError('');
     setCategoriasAbiertas(false);
     setCreandoCategoria(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editando, visible, cuentaPorDefecto, tipoInicial]);
+  }, [editando, visible, cuentaPorDefecto, tipoInicial, borradorInicial]);
 
   useEffect(() => {
     if (!visible || !usuario) return;
@@ -136,12 +144,11 @@ export default function ModalDeMovimiento({
         // El texto acompaña a la FK: si más adelante se borra la tarjeta, el
         // movimiento conserva con qué se pagó.
         payment_method: form.card_id ? (cards.find(c => c.id === form.card_id)?.name ?? null) : null,
-        source: 'manual' as const,
+        source: borradorInicial?.source ?? ('manual' as const),
         receipt_url: null,
       };
-      if (editando) await updateTransaction(d, editando.id, datos);
-      else await createTransaction(d, datos);
-      onGuardado();
+      if (editando) { await updateTransaction(d, editando.id, datos); onGuardado(); }
+      else onGuardado(await createTransaction(d, datos));
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al guardar');

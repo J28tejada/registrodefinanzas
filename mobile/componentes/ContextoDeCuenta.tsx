@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAllLedgersWithStats } from '@compartido/db';
-import { Ledger, LedgerWithStats, Transaction, TransactionType } from '@compartido/types';
+import { BorradorDeMovimiento, Ledger, LedgerWithStats, Transaction, TransactionType } from '@compartido/types';
 import { db } from '../lib/datos';
 import { useSesion } from './ContextoDeSesion';
 
@@ -28,8 +28,15 @@ interface Contexto {
   abrirMovimiento: (tx: Transaction) => void;
   /** Con qué tipo arranca el modal en blanco. Lo cambia el widget de la pantalla de inicio. */
   tipoNuevo: TransactionType;
-  /** Abre el modal en blanco ya en gasto o en ingreso. */
-  nuevoMovimiento: (tipo: TransactionType) => void;
+  /** Lo que el modal nuevo trae ya puesto (un aviso del correo). */
+  borradorNuevo: BorradorDeMovimiento | null;
+  /**
+   * Abre el modal ya en gasto o en ingreso, con un borrador si viene, y avisa
+   * con el movimiento creado cuando se guarda.
+   */
+  nuevoMovimiento: (tipo: TransactionType, borrador?: BorradorDeMovimiento, alGuardar?: (tx: Transaction) => void) => void;
+  /** Lo llama el modal global al guardar uno nuevo. */
+  avisarNuevoGuardado: (tx: Transaction) => void;
   /** Sube cada vez que se guarda un movimiento, en cualquier pantalla. */
   transactionVersion: number;
   notifyTransactionSaved: () => void;
@@ -47,7 +54,9 @@ const ContextoDeCuenta = createContext<Contexto>({
   movimientoEnEdicion: null,
   abrirMovimiento: () => {},
   tipoNuevo: 'expense',
+  borradorNuevo: null,
   nuevoMovimiento: () => {},
+  avisarNuevoGuardado: () => {},
   transactionVersion: 0,
   notifyTransactionSaved: () => {},
 });
@@ -80,6 +89,10 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
   const [globalAddOpen, setGlobalAddOpenState] = useState(false);
   const [movimientoEnEdicion, setMovimientoEnEdicion] = useState<Transaction | null>(null);
   const [tipoNuevo, setTipoNuevo] = useState<TransactionType>('expense');
+  const [borradorNuevo, setBorradorNuevo] = useState<BorradorDeMovimiento | null>(null);
+  // En una ref y no en el estado: es una función de quien abrió el modal, y
+  // guardarla como estado la haría llamar a React con ella como actualizador.
+  const alGuardarNuevo = useRef<((tx: Transaction) => void) | null>(null);
   const [transactionVersion, setTransactionVersion] = useState(0);
   const restaurada = useRef(false);
 
@@ -94,18 +107,26 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
    * movimiento viejo en vez de crear uno nuevo, sin que nada lo advierta.
    */
   const setGlobalAddOpen = useCallback((v: boolean) => {
-    if (!v) { setMovimientoEnEdicion(null); setTipoNuevo('expense'); }
+    if (!v) {
+      setMovimientoEnEdicion(null); setTipoNuevo('expense'); setBorradorNuevo(null); alGuardarNuevo.current = null;
+    }
     setGlobalAddOpenState(v);
   }, []);
 
   // El botón «Ingreso» del widget tiene que abrir el formulario ya en ingreso:
   // si abriera en gasto, el atajo ahorraría un toque y costaría otro. Al
   // cerrar vuelve a gasto, que es lo que espera el botón + de siempre.
-  const nuevoMovimiento = useCallback((tipo: TransactionType) => {
+  const nuevoMovimiento = useCallback((
+    tipo: TransactionType, borrador?: BorradorDeMovimiento, alGuardar?: (tx: Transaction) => void,
+  ) => {
     setMovimientoEnEdicion(null);
     setTipoNuevo(tipo);
+    setBorradorNuevo(borrador ?? null);
+    alGuardarNuevo.current = alGuardar ?? null;
     setGlobalAddOpenState(true);
   }, []);
+
+  const avisarNuevoGuardado = useCallback((tx: Transaction) => { alGuardarNuevo.current?.(tx); }, []);
 
   const abrirMovimiento = useCallback((tx: Transaction) => {
     setMovimientoEnEdicion(tx);
@@ -157,7 +178,7 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
     <ContextoDeCuenta.Provider value={{
       currentLedger, setCurrentLedger, ledgers, refreshLedgers,
       selectorOpen, setSelectorOpen, globalAddOpen, setGlobalAddOpen,
-      movimientoEnEdicion, abrirMovimiento, tipoNuevo, nuevoMovimiento,
+      movimientoEnEdicion, abrirMovimiento, tipoNuevo, borradorNuevo, nuevoMovimiento, avisarNuevoGuardado,
       transactionVersion, notifyTransactionSaved,
     }}>
       {children}

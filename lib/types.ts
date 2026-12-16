@@ -606,6 +606,21 @@ export interface AIInterpretation {
   suggestions: string[];
 }
 
+/**
+ * Lo que trae ya puesto un movimiento nuevo: un aviso del banco que se va a
+ * confirmar. Todo opcional; lo que falta lo pone el formulario como siempre.
+ */
+export interface BorradorDeMovimiento {
+  amount?: string;
+  description?: string;
+  date?: string;
+  category?: string;
+  subcategory?: string;
+  card_id?: string;
+  /** Con qué origen se guarda: 'ai' para lo que vino del correo. */
+  source?: TransactionSource;
+}
+
 export interface EmailConnection {
   id: string;
   email: string;

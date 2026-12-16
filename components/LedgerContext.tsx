@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { Ledger, LedgerWithStats, TransactionType } from '@/lib/types';
+import { BorradorDeMovimiento, Ledger, LedgerWithStats, Transaction, TransactionType } from '@/lib/types';
 
 interface LedgerContextType {
   currentLedger: Ledger | null;
@@ -15,8 +15,15 @@ interface LedgerContextType {
   setGlobalAddOpen: (v: boolean) => void;
   /** Con qué tipo arranca el modal en blanco. Lo cambian los atajos de /nuevo. */
   tipoNuevo: TransactionType;
-  /** Abre el modal en blanco ya en gasto o en ingreso. */
-  nuevoMovimiento: (tipo: TransactionType) => void;
+  /** Lo que el modal nuevo trae ya puesto (un aviso del correo). */
+  borradorNuevo: BorradorDeMovimiento | null;
+  /**
+   * Abre el modal ya en gasto o en ingreso, con un borrador si viene, y avisa
+   * con el movimiento creado cuando se guarda.
+   */
+  nuevoMovimiento: (tipo: TransactionType, borrador?: BorradorDeMovimiento, alGuardar?: (tx: Transaction) => void) => void;
+  /** Lo llama el modal global al guardar uno nuevo. */
+  avisarNuevoGuardado: (tx: Transaction) => void;
   // Version counter — increments every time a transaction is saved anywhere
   transactionVersion: number;
   notifyTransactionSaved: () => void;
@@ -32,7 +39,9 @@ export const LedgerContext = createContext<LedgerContextType>({
   globalAddOpen: false,
   setGlobalAddOpen: () => {},
   tipoNuevo: 'expense',
+  borradorNuevo: null,
   nuevoMovimiento: () => {},
+  avisarNuevoGuardado: () => {},
   transactionVersion: 0,
   notifyTransactionSaved: () => {},
 });
@@ -47,21 +56,31 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [globalAddOpen, setGlobalAddOpenState] = useState(false);
   const [tipoNuevo, setTipoNuevo] = useState<TransactionType>('expense');
+  const [borradorNuevo, setBorradorNuevo] = useState<BorradorDeMovimiento | null>(null);
+  // En una ref y no en el estado: es una función de quien abrió el modal, y
+  // guardarla como estado la haría llamar a React con ella como actualizador.
+  const alGuardarNuevo = useRef<((tx: Transaction) => void) | null>(null);
   const [transactionVersion, setTransactionVersion] = useState(0);
   const restoredRef = useRef(false);
 
   // Al cerrar vuelve a gasto, que es lo que espera el botón + de siempre.
   const setGlobalAddOpen = useCallback((v: boolean) => {
-    if (!v) setTipoNuevo('expense');
+    if (!v) { setTipoNuevo('expense'); setBorradorNuevo(null); alGuardarNuevo.current = null; }
     setGlobalAddOpenState(v);
   }, []);
 
   // El atajo «Ingreso» del widget tiene que abrir el formulario ya en ingreso:
   // si abriera en gasto, el atajo ahorraría un toque y costaría otro.
-  const nuevoMovimiento = useCallback((tipo: TransactionType) => {
+  const nuevoMovimiento = useCallback((
+    tipo: TransactionType, borrador?: BorradorDeMovimiento, alGuardar?: (tx: Transaction) => void,
+  ) => {
     setTipoNuevo(tipo);
+    setBorradorNuevo(borrador ?? null);
+    alGuardarNuevo.current = alGuardar ?? null;
     setGlobalAddOpenState(true);
   }, []);
+
+  const avisarNuevoGuardado = useCallback((tx: Transaction) => { alGuardarNuevo.current?.(tx); }, []);
 
   const notifyTransactionSaved = useCallback(() => {
     setTransactionVersion(v => v + 1);
@@ -123,7 +142,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       globalAddOpen,
       setGlobalAddOpen,
       tipoNuevo,
+      borradorNuevo,
       nuevoMovimiento,
+      avisarNuevoGuardado,
       transactionVersion,
       notifyTransactionSaved,
     }}>

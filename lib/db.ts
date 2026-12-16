@@ -54,6 +54,9 @@ import {
 import {
   ConsultaDeContexto, esUuid, leerConsultaDeContexto, leerPedidoDeImportacion,
 } from './extractos-campos';
+import type { MovimientoDeCorreo } from './correos/leer';
+import { posibleRepetido, type CorreoGuardado, type CorreoPorConfirmar } from './correos/sugerir';
+import type { CambioDeCorreo } from './correos-campos';
 
 /**
  * Contexto de datos de una petición: cliente de Supabase + dueño de los datos.
@@ -1469,6 +1472,183 @@ export async function deleteEmailConnection(db: Db): Promise<void> {
   const { error } = await db.supabase
     .from('email_connections').delete().eq('user_id', db.userId);
   if (error) fallar('No se pudo desconectar el correo', error);
+}
+
+// ─── Avisos del correo por confirmar ──────────────────────────────────────────
+//
+// La revisión del correo (servidor) los guarda; las dos apps los leen y los
+// confirman con estas mismas funciones. El teléfono va directo, como con todo
+// lo demás: el único paso que necesita el servidor es leer Gmail.
+
+/** Lo que dice la pantalla del correo de un vistazo. */
+export interface EstadoDelCorreo {
+  conectado: boolean;
+  email: string | null;
+  ultimoEscaneo: string | null;
+  necesitaReconectar: boolean;
+  /** Null si la base todavía no tiene la migración 0025. */
+  pendientes: number | null;
+}
+
+export async function getEstadoDelCorreo(db: Db): Promise<EstadoDelCorreo> {
+  const { data, error } = await db.supabase
+    .from('email_connections').select('*').eq('user_id', db.userId).maybeSingle();
+  if (error) fallar('No se pudo leer la conexión de correo', error);
+  const fila = data as Record<string, unknown> | null;
+  const { count, error: errCuenta } = await db.supabase
+    .from('email_movimientos').select('id', { count: 'exact', head: true })
+    .eq('user_id', db.userId).eq('estado', 'pendiente');
+  if (errCuenta && !faltaLaTabla(errCuenta, 'email_movimientos')) fallar('No se pudieron contar los avisos', errCuenta);
+  return {
+    conectado: !!fila,
+    email: (fila?.email as string) ?? null,
+    ultimoEscaneo: (fila?.ultimo_escaneo as string) ?? null,
+    necesitaReconectar: fila?.necesita_reconectar === true,
+    pendientes: errCuenta ? null : count ?? 0,
+  };
+}
+
+function filaACorreo(f: Record<string, unknown>): CorreoGuardado {
+  return {
+    id: f.id as string,
+    gmail_id: f.gmail_id as string,
+    banco: f.banco as CorreoGuardado['banco'],
+    tipo: f.tipo as CorreoGuardado['tipo'],
+    centavos: Number(f.centavos),
+    moneda: f.moneda as CorreoGuardado['moneda'],
+    fecha: f.fecha as string,
+    comercio: (f.comercio as string) ?? '',
+    descripcion: (f.descripcion as string) ?? '',
+    matchKey: (f.match_key as string) ?? '',
+    ultimos4: (f.ultimos4 as string) ?? null,
+    propia: f.propia === true,
+    leido_por: f.leido_por as CorreoGuardado['leido_por'],
+    estado: f.estado as CorreoGuardado['estado'],
+    transaction_id: (f.transaction_id as string) ?? null,
+    recibido: f.recibido as string,
+  };
+}
+
+/**
+ * Los avisos que esperan, del más nuevo al más viejo, cada uno con lo ya
+ * anotado que se le parece. Sin la migración 0025 no hay ninguno.
+ */
+export async function getCorreosPorConfirmar(db: Db): Promise<CorreoPorConfirmar[]> {
+  const { data, error } = await db.supabase
+    .from('email_movimientos').select('*')
+    .eq('user_id', db.userId).eq('estado', 'pendiente')
+    .order('fecha', { ascending: false }).order('recibido', { ascending: false })
+    .limit(200);
+  if (error) {
+    if (faltaLaTabla(error, 'email_movimientos')) return [];
+    fallar('No se pudieron leer los avisos del correo', error);
+  }
+  const correos = ((data ?? []) as Record<string, unknown>[]).map(filaACorreo);
+  if (correos.length === 0) return [];
+
+  const fechas = correos.map(c => c.fecha).sort();
+  const anotados = await getAllTransactions(db, {
+    startDate: sumarDias(fechas[0], -3), endDate: sumarDias(fechas[fechas.length - 1], 3),
+  });
+  return correos.map(c => ({ ...c, posibleRepetido: posibleRepetido(c, anotados) }));
+}
+
+/** Lo que enseñaron los avisos ya anotados: comercio → la categoría que tiene HOY su movimiento. */
+export async function getAprendidoDelCorreo(db: Db): Promise<Aprendido[]> {
+  const { data, error } = await db.supabase
+    .from('email_movimientos')
+    .select('match_key, created_at, transactions(type, category, subcategory, ledger_id)')
+    .eq('user_id', db.userId).eq('estado', 'anotado').neq('match_key', '')
+    .order('created_at', { ascending: false })
+    .limit(300);
+  if (error) {
+    if (faltaLaTabla(error, 'email_movimientos')) return [];
+    fallar('No se pudo leer lo aprendido del correo', error);
+  }
+  return ((data ?? []) as Record<string, unknown>[]).flatMap(f => {
+    const tx = (Array.isArray(f.transactions) ? f.transactions[0] : f.transactions) as
+      Record<string, unknown> | null | undefined;
+    if (!tx) return [];
+    return [{
+      match_key: f.match_key as string,
+      decision: tx.type === 'income' ? 'income' : 'expense',
+      type: tx.type as Aprendido['type'],
+      category: (tx.category as string) ?? null,
+      subcategory: (tx.subcategory as string) ?? null,
+      ledger_id: (tx.ledger_id as string) ?? null,
+      created_at: f.created_at as string,
+    } satisfies Aprendido];
+  });
+}
+
+/**
+ * Confirma o descarta un aviso. Solo cambia uno que sigue pendiente: si el
+ * otro teléfono ya lo confirmó, este no lo pisa y devuelve false.
+ */
+export async function marcarCorreo(db: Db, id: string, cambio: CambioDeCorreo): Promise<boolean> {
+  const { data, error } = await db.supabase
+    .from('email_movimientos')
+    .update(cambio.estado === 'anotado'
+      ? { estado: 'anotado', transaction_id: cambio.transaction_id }
+      : { estado: 'descartado' })
+    .eq('user_id', db.userId).eq('id', id).eq('estado', 'pendiente')
+    .select('id');
+  if (error) fallar('No se pudo actualizar el aviso', error);
+  return (data ?? []).length > 0;
+}
+
+/** De estos ids de Gmail, los que ya se guardaron (pendientes, anotados o descartados). */
+export async function correosYaVistos(db: Db, ids: string[]): Promise<Set<string>> {
+  const vistos = new Set<string>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await db.supabase
+      .from('email_movimientos').select('gmail_id')
+      .eq('user_id', db.userId).in('gmail_id', ids.slice(i, i + 100));
+    if (error) fallar('No se pudieron leer los avisos ya vistos', error);
+    for (const f of (data ?? []) as { gmail_id: string }[]) vistos.add(f.gmail_id);
+  }
+  return vistos;
+}
+
+/** Guarda los avisos leídos. Los repetidos se ignoran: la clave es el id del correo. */
+export async function guardarCorreosLeidos(
+  db: Db,
+  leidos: { gmail_id: string; recibido: string; leido_por: 'regla' | 'ia'; movimiento: MovimientoDeCorreo }[],
+): Promise<number> {
+  if (leidos.length === 0) return 0;
+  const { data, error } = await db.supabase
+    .from('email_movimientos')
+    .upsert(leidos.map(l => ({
+      user_id: db.userId,
+      gmail_id: l.gmail_id,
+      banco: l.movimiento.banco,
+      tipo: l.movimiento.tipo,
+      centavos: l.movimiento.centavos,
+      moneda: l.movimiento.moneda,
+      fecha: l.movimiento.fecha,
+      comercio: l.movimiento.comercio.slice(0, 60),
+      descripcion: l.movimiento.descripcion.slice(0, 120),
+      match_key: l.movimiento.matchKey.slice(0, 60),
+      ultimos4: l.movimiento.ultimos4,
+      propia: l.movimiento.propia,
+      leido_por: l.leido_por,
+      recibido: l.recibido,
+    })), { onConflict: 'user_id,gmail_id', ignoreDuplicates: true })
+    .select('id');
+  if (error) fallar('No se pudieron guardar los avisos del correo', error);
+  return (data ?? []).length;
+}
+
+/** Anota cuándo se revisó y si Google pide reconectar. */
+export async function marcarEscaneoDelCorreo(
+  db: Db, datos: { ultimo_escaneo?: string; necesita_reconectar?: boolean },
+): Promise<void> {
+  const { error } = await db.supabase
+    .from('email_connections').update(datos).eq('user_id', db.userId);
+  // Sin la migración 0025 estas columnas no existen: la revisión sigue igual.
+  if (error && !/ultimo_escaneo|necesita_reconectar/.test(error.message)) {
+    fallar('No se pudo anotar la revisión del correo', error);
+  }
 }
 
 // ─── Tarjetas y medios de pago ────────────────────────────────────────────────
