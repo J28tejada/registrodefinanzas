@@ -16,6 +16,7 @@ import { createCategory, createTransaction, getCards, updateTransaction } from '
 import {
   BorradorDeMovimiento, Card, CARD_GROUPS, CARD_KIND_LABEL, LEDGER_COLOR_MAP, Transaction, TransactionType,
 } from '@compartido/types';
+import { DIBUJO_POR_ASIGNAR, POR_ASIGNAR, esPorAsignar } from '@compartido/por-asignar';
 import { useColores } from '../lib/colores';
 import Vidrio from './Vidrio';
 import BarraDelTeclado, { TECLADO_CON_LISTO } from './BarraDelTeclado';
@@ -112,6 +113,7 @@ export default function ModalDeMovimiento({
   const categorias = para(form.type);
   const elegida = categorias.find(c => c.name === form.category) ?? null;
   const subcategorias = elegida ? subDe(elegida.id) : [];
+  const porAsignar = esPorAsignar(form.category);
   const cuentaElegida = ledgers.find(l => l.id === form.ledger_id);
 
   const guardar = async () => {
@@ -265,7 +267,9 @@ export default function ModalDeMovimiento({
               >
                 {elegida
                   ? <IconoDeCategoria icon={elegida.icon} color={elegida.color} type={elegida.type} size="sm" />
-                  : <View className="w-8 h-8" />}
+                  : porAsignar
+                    ? <IconoDeCategoria {...DIBUJO_POR_ASIGNAR} type={form.type} size="sm" />
+                    : <View className="w-8 h-8" />}
                 <Texto className={`flex-1 text-sm ${form.category ? 'text-tinta' : 'text-tinta-2'}`} numberOfLines={1}>
                   {form.category || 'Seleccionar categoría'}
                 </Texto>
@@ -278,6 +282,25 @@ export default function ModalDeMovimiento({
                   {/* Tres columnas, como en la web: con cuatro la celda queda en
                       58px y "Combustible" se parte al medio. */}
                   <View className="flex-row flex-wrap">
+                    {/* Primera de la grilla: se elige justo cuando no se sabe
+                        cuál otra elegir. */}
+                    <Pressable
+                      onPress={() => {
+                        setForm(p => ({ ...p, category: POR_ASIGNAR, subcategory: '' }));
+                        setCategoriasAbiertas(false);
+                      }}
+                      className={`w-1/3 items-center gap-1.5 rounded-lg py-1.5 mb-3 ${
+                        porAsignar ? 'bg-hundido' : ''
+                      }`}
+                    >
+                      <IconoDeCategoria {...DIBUJO_POR_ASIGNAR} type={form.type} size="sm" />
+                      <Texto className={`text-2xs leading-tight text-center px-0.5 ${
+                        porAsignar ? 'text-tinta font-medium' : 'text-tinta'
+                      }`} numberOfLines={2}>
+                        {POR_ASIGNAR}
+                      </Texto>
+                    </Pressable>
+
                     {categorias.map(cat => {
                       const esta = form.category === cat.name;
                       return (
@@ -329,6 +352,15 @@ export default function ModalDeMovimiento({
                   }}
                   onCancelar={() => setCreandoCategoria(false)}
                 />
+              ) : null}
+
+              {/* Qué pasa con lo que queda pendiente: sin esto, elegirla parece
+                  lo mismo que dejar el formulario a medias. */}
+              {porAsignar && !categoriasAbiertas ? (
+                <Texto className="text-xs text-tinta-2 pt-1">
+                  {form.type === 'expense' ? 'Se descuenta del saldo igual' : 'Se suma al saldo igual'}, y
+                  queda en la lista de por asignar hasta que lo edites y le pongas la categoría.
+                </Texto>
               ) : null}
 
               {/* El segundo nivel, solo si la categoría elegida tiene. */}

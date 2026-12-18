@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { getCategoriesWithUsage } from '@compartido/db';
 import { CategoryWithUsage, TransactionType } from '@compartido/types';
+import { DIBUJO_POR_ASIGNAR, esPorAsignar } from '@compartido/por-asignar';
 import { db } from '../lib/datos';
 import { useCuenta } from './ContextoDeCuenta';
 import { useSesion } from './ContextoDeSesion';
@@ -94,6 +95,8 @@ export function ProveedorDeCategorias({
     (nombre: string, type: TransactionType) => {
       // Sin distinguir mayúsculas: el agente anota lo que entiende y
       // "combustible" tiene que encontrar a "Combustible".
+      // "Por asignar" no está en la lista de la cuenta: tiene su dibujo fijo.
+      if (esPorAsignar(nombre)) return { ...DIBUJO_POR_ASIGNAR };
       const buscado = nombre.trim().toLowerCase();
       const cat = categorias.find(
         c => c.type === type && !c.parent_id && c.name.toLowerCase() === buscado,

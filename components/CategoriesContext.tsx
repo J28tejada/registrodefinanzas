@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { CategoryWithUsage, TransactionType } from '@/lib/types';
+import { DIBUJO_POR_ASIGNAR, esPorAsignar } from '@/lib/por-asignar';
 import { useLedger } from './LedgerContext';
 
 interface Contexto {
@@ -103,6 +104,8 @@ export function CategoriesProvider({ children }: { children: React.ReactNode }) 
     (nombre: string, type: TransactionType) => {
       // Sin distinguir mayúsculas: el agente de WhatsApp anota lo que entiende
       // y "combustible" tiene que encontrar a "Combustible".
+      // "Por asignar" no está en la lista de la cuenta: tiene su dibujo fijo.
+      if (esPorAsignar(nombre)) return { ...DIBUJO_POR_ASIGNAR };
       const buscado = nombre.trim().toLowerCase();
       // Entre las principales: el nombre que guarda el movimiento en `category`
       // es siempre el de una de ellas.

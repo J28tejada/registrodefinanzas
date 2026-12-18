@@ -8,6 +8,7 @@ import CategoryIcon from './CategoryIcon';
 import { useLedger } from './LedgerContext';
 import { useFormatters } from './SettingsContext';
 import VoiceInput from './VoiceInput';
+import { DIBUJO_POR_ASIGNAR, POR_ASIGNAR, esPorAsignar } from '@/lib/por-asignar';
 
 interface AddTransactionModalProps {
   isOpen: boolean;
@@ -82,6 +83,7 @@ export default function AddTransactionModal({
   const categories = para(form.type);
   const elegida = categories.find(c => c.name === form.category) ?? null;
   const subcategorias = elegida ? subDe(elegida.id) : [];
+  const porAsignar = esPorAsignar(form.category);
   const [categoriasAbiertas, setCategoriasAbiertas] = useState(false);
   const [creandoCategoria, setCreandoCategoria] = useState(false);
 
@@ -343,7 +345,9 @@ export default function AddTransactionModal({
             >
               {elegida
                 ? <CategoryIcon icon={elegida.icon} color={elegida.color} type={elegida.type} size="sm" />
-                : <span className="w-8 h-8 flex-shrink-0" />}
+                : porAsignar
+                  ? <CategoryIcon {...DIBUJO_POR_ASIGNAR} type={form.type} size="sm" />
+                  : <span className="w-8 h-8 flex-shrink-0" />}
               <span className={`flex-1 min-w-0 truncate ${form.category ? 'text-tinta' : 'text-tinta-2'}`}>
                 {form.category || 'Seleccionar categoría'}
               </span>
@@ -352,6 +356,28 @@ export default function AddTransactionModal({
 
             {categoriasAbiertas && (
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-x-2 gap-y-3 max-h-56 overflow-y-auto pt-2 pr-1">
+                {/* Primera de la grilla: se elige justo cuando no se sabe cuál
+                    otra elegir, y buscarla al final de la lista sería castigar
+                    al que no sabe. */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForm(p => ({ ...p, category: POR_ASIGNAR, subcategory: '' }));
+                    setCategoriasAbiertas(false);
+                  }}
+                  aria-pressed={porAsignar}
+                  className={`flex flex-col items-center gap-1.5 rounded-lg py-1.5 transition-colors ${
+                    porAsignar ? 'bg-hundido ring-1 ring-linea-fuerte' : 'hover:bg-hundido'
+                  }`}
+                >
+                  <CategoryIcon {...DIBUJO_POR_ASIGNAR} type={form.type} size="sm" />
+                  <span className={`text-2xs leading-tight text-center line-clamp-2 w-full break-words hyphens-auto px-0.5 ${
+                    porAsignar ? 'text-tinta font-medium' : 'text-tinta'
+                  }`}>
+                    {POR_ASIGNAR}
+                  </span>
+                </button>
+
                 {categories.map(cat => {
                   const esta = form.category === cat.name;
                   return (
@@ -406,6 +432,15 @@ export default function AddTransactionModal({
                 }}
                 onCancelar={() => setCreandoCategoria(false)}
               />
+            )}
+
+            {/* Qué pasa con lo que queda pendiente: sin esto, elegirla parece
+                lo mismo que dejar el formulario a medias. */}
+            {porAsignar && !categoriasAbiertas && (
+              <p className="text-xs text-tinta-2 pt-1">
+                {form.type === 'expense' ? 'Se descuenta del saldo igual' : 'Se suma al saldo igual'}, y
+                queda en la lista de por asignar hasta que lo edites y le pongas la categoría.
+              </p>
             )}
 
             {/* El segundo nivel, solo si la categoría elegida tiene. Chips y no

@@ -8,6 +8,7 @@ import { useFormatters } from './SettingsContext';
 import { useEffect, useState } from 'react';
 import { Pencil, Trash2, Mic, Bot, Pencil as PencilIcon, MessageCircle, Send, Receipt, User, FileText } from 'lucide-react';
 import { createClient } from '@/lib/supabase/browser';
+import { esPorAsignar } from '@/lib/por-asignar';
 
 // Una trazabilidad que solo sirve consultando la base no le sirve al usuario.
 // Tipado contra TransactionSource: un origen nuevo sin insignia no compila, en
@@ -112,7 +113,9 @@ export default function TransactionList({ transactions, onEdit, onDelete, loadin
                 )}
               </div>
               <div className="flex items-center gap-2 mt-0.5 text-xs text-tinta-2 flex-wrap">
-                <span>
+                {/* Lo pendiente en el color de aviso: es lo único de la fila que
+                    pide que se haga algo, y tiene que encontrarse sin leer. */}
+                <span className={esPorAsignar(tx.category) ? 'text-aviso font-medium' : undefined}>
                   {tx.category}
                   {/* El detalle pegado a su categoría y no como otro dato
                       suelto: "Alimentación · Supermercado" se lee como una

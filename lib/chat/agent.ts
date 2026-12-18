@@ -17,6 +17,7 @@ import {
 import { getAllTransactions, getBudgetProgress, getCategories, getSummary } from '@/lib/db';
 import { TransactionScope } from '@/lib/types';
 import { fechaValida, limitesDelMes } from '@/lib/format';
+import { POR_ASIGNAR } from '@/lib/por-asignar';
 import { MODEL, geminiApiKey } from './config';
 import { actualizarPendiente, crearPendiente, recentMessages } from './db';
 import { resumirMovimientos } from './pending';
@@ -66,7 +67,10 @@ export function declaraciones(categorias: string[]): FunctionDeclaration[] {
   // categorías se declara como texto libre y `registrarMovimiento` explica qué
   // falta. Pasa con una cuenta a la que le borraron todas sus categorías.
   const categoria = categorias.length > 0
-    ? { type: SchemaType.STRING, enum: categorias, format: 'enum', description: 'Categoría de la app' } as const
+    ? {
+        type: SchemaType.STRING, enum: categorias, format: 'enum',
+        description: `Categoría de la app. "${POR_ASIGNAR}" solo si el usuario no sabe a qué va, ej. un retiro del cajero`,
+      } as const
     : { type: SchemaType.STRING, description: 'Categoría de la app' } as const;
 
   return [
@@ -137,6 +141,11 @@ interface Turno {
    * "Mascota" y seguiría ofreciendo un nombre que el usuario ya borró.
    */
   categorias: { expense: string[]; income: string[] };
+}
+
+/** La lista de la cuenta más "Por asignar", que no vive en la tabla. */
+function conPorAsignar(nombres: string[]): string[] {
+  return nombres.length > 0 ? [...nombres, POR_ASIGNAR] : nombres;
 }
 
 function categoriaValida(valor: unknown, validas: string[]): string | null {
@@ -369,9 +378,12 @@ export async function correrAgente(
     borradores: [],
     pendienteId: null,
     resumen: '',
+    // "Por asignar" va al final de cada lista, y solo si la lista ya tiene
+    // alguna: una cuenta sin categorías tiene que seguir avisando que falta
+    // crearlas, no anotarlo todo como pendiente.
     categorias: {
-      expense: gastos.map(c => c.name),
-      income: ingresos.map(c => c.name),
+      expense: conPorAsignar(gastos.map(c => c.name)),
+      income: conPorAsignar(ingresos.map(c => c.name)),
     },
   };
 

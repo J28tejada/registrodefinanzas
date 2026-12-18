@@ -93,6 +93,7 @@ export const NOMBRES_DE_ICONO: Record<string, string> = {
   mundo: 'Globe',
   bebe: 'Baby',
   escudo: 'Shield',
+  espera: 'Hourglass',
 };
 
 /** El nombre del ícono genérico: el de una categoría que no eligió ninguno. */
@@ -107,7 +108,7 @@ export const GRUPOS_DE_ICONOS: { titulo: string; claves: string[] }[] = [
   { titulo: 'Ocio',        claves: ['remera', 'regalo', 'torta', 'zapatos', 'reloj', 'musica', 'cine', 'juegos', 'libro', 'entrada', 'playa', 'camara'] },
   { titulo: 'Trabajo',     claves: ['maletin', 'monitor', 'telefono', 'altavoz', 'carpeta', 'personas', 'caja', 'impresora', 'escuela'] },
   { titulo: 'Dinero',      claves: ['billetes', 'tarjeta', 'tendencia', 'porcentaje', 'recibo', 'alcancia', 'banco', 'monedas', 'balanza'] },
-  { titulo: 'Otros',       claves: ['etiqueta', 'corazon', 'estrella', 'mascota', 'perro', 'planta', 'iglesia', 'repetir', 'nube', 'mundo', 'bebe', 'escudo'] },
+  { titulo: 'Otros',       claves: ['etiqueta', 'corazon', 'estrella', 'mascota', 'perro', 'planta', 'iglesia', 'repetir', 'nube', 'mundo', 'bebe', 'escudo', 'espera'] },
 ];
 
 /** Los colores que puede llevar una categoría: los mismos de las cuentas. */

@@ -36,6 +36,7 @@ import {
   DEFAULT_SETTINGS,
 } from './types';
 import { calcularSaldo, desdeElUltimoCorte, sumarDias, TotalesDeTarjeta } from './tarjetas';
+import { esPorAsignar, POR_ASIGNAR } from './por-asignar';
 import type {
   Aprendido,
   ClaseDeLinea,
@@ -782,6 +783,13 @@ export async function getCategoriesWithUsage(db: Db, ledgerId: string): Promise<
   return cats.map(c => ({ ...c, usos: conteo.get(clave(c.type, c.name)) ?? 0 }));
 }
 
+/**
+ * "Por asignar" es de la app (`lib/por-asignar.ts`): una categoría propia con
+ * ese nombre haría que sus movimientos se vieran como pendientes y que asignar
+ * uno no se distinguiera de dejarlo como estaba.
+ */
+const NOMBRE_RESERVADO = `"${POR_ASIGNAR}" ya lo usa la app para lo que falta asignar. Elegí otro nombre.`;
+
 export async function createCategory(
   db: Db,
   datos: {
@@ -792,6 +800,7 @@ export async function createCategory(
   const name = datos.name.trim();
   if (!name) return { error: 'El nombre no puede estar vacío.' };
   if (name.length > 40) return { error: 'El nombre es demasiado largo.' };
+  if (esPorAsignar(name)) return { error: NOMBRE_RESERVADO };
   if (!(await getLedgerRole(db, datos.ledger_id))) {
     return { error: 'No tenés acceso a esa cuenta.' };
   }
@@ -861,6 +870,7 @@ export async function updateCategory(
     const name = cambios.name.trim();
     if (!name) return { error: 'El nombre no puede estar vacío.' };
     if (name.length > 40) return { error: 'El nombre es demasiado largo.' };
+    if (esPorAsignar(name)) return { error: NOMBRE_RESERVADO };
     if (name !== anterior) campos.name = name;
   }
   // `null` es una elección —"sin ícono"—, distinta de no mandar la clave.

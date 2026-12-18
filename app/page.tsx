@@ -9,11 +9,13 @@ import TransactionList from '@/components/TransactionList';
 import AddTransactionModal from '@/components/AddTransactionModal';
 import BudgetBar from '@/components/BudgetBar';
 import CardAlerts from '@/components/CardAlerts';
+import AvisoPorAsignar from '@/components/AvisoPorAsignar';
 import { useLedger } from '@/components/LedgerContext';
 import { useFormatters } from '@/components/SettingsContext';
 import { BudgetProgress, Summary, Transaction, LEDGER_COLOR_MAP } from '@/lib/types';
 import { limitesDelMes } from '@/lib/format';
 import { AvisoDeTarjeta } from '@/lib/tarjetas';
+import { POR_ASIGNAR, ResumenPorAsignar, resumirPorAsignar } from '@/lib/por-asignar';
 
 export default function DashboardPage() {
   const { currentLedger, refreshLedgers, transactionVersion } = useLedger();
@@ -55,6 +57,7 @@ export default function DashboardPage() {
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
   const [avisos, setAvisos] = useState<AvisoDeTarjeta[]>([]);
+  const [porAsignar, setPorAsignar] = useState<ResumenPorAsignar | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -103,6 +106,21 @@ export default function DashboardPage() {
       .catch(() => {});
     return () => { vigente = false; };
   }, [transactionVersion]);
+
+  /**
+   * Lo que quedó por asignar, de cualquier mes. Aparte, como los vencimientos:
+   * no depende del mes elegido y si falla el tablero se ve igual.
+   */
+  useEffect(() => {
+    let vigente = true;
+    const params = new URLSearchParams({ category: POR_ASIGNAR });
+    if (currentLedger) params.set('ledger_id', currentLedger.id);
+    fetch(`/api/transactions?${params}`)
+      .then(r => (r.ok ? r.json() : []))
+      .then(d => { if (vigente) setPorAsignar(resumirPorAsignar(Array.isArray(d) ? d : [])); })
+      .catch(() => {});
+    return () => { vigente = false; };
+  }, [currentLedger, transactionVersion]);
 
   const handleDelete = async (id: string) => {
     if (!confirm('¿Eliminar esta transacción?')) return;
@@ -184,6 +202,7 @@ export default function DashboardPage() {
           de pago que se pasa cuesta un cargo por mora, y eso urge más que saber
           cuánto se gastó. */}
       <CardAlerts avisos={avisos} />
+      <AvisoPorAsignar resumen={porAsignar} />
       <EmailInbox />
 
       {loading ? (
