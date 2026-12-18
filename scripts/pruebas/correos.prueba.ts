@@ -8,7 +8,7 @@
  */
 import { crear } from './aserciones';
 import { aTexto, aplanar, esSalida, leerCorreo, leerMonto, type CorreoCrudo } from '@/lib/correos/leer';
-import { borradorDelCorreo, posibleRepetido, type CorreoGuardado } from '@/lib/correos/sugerir';
+import { borradorDelCorreo, posibleRepetido, seAnotaSolo, type CorreoGuardado } from '@/lib/correos/sugerir';
 import { leerCambioDeCorreo } from '@/lib/correos-campos';
 import type { Card, Category } from '@/lib/types';
 
@@ -290,6 +290,11 @@ t.igual('repetido: mismo monto, tipo y fecha cercana',
   { descripcion: 'gasolina', fecha: '2026-03-15' });
 t.igual('no es repetido a 3 días', posibleRepetido(aviso, [{ type: 'expense', amount: 1250.05, date: '2026-03-17', description: 'x' }]), null);
 t.igual('no es repetido si es ingreso', posibleRepetido(aviso, [{ type: 'income', amount: 1250.05, date: '2026-03-14', description: 'x' }]), null);
+
+t.cierto('se anota solo: leído por regla, en pesos y no entre cuentas propias', seAnotaSolo(aviso));
+t.cierto('lo que leyó la IA espera', !seAnotaSolo({ ...aviso, leido_por: 'ia' }));
+t.cierto('la plata entre cuentas propias espera', !seAnotaSolo({ ...aviso, propia: true }));
+t.cierto('lo de dólares espera: el movimiento no guarda la moneda', !seAnotaSolo({ ...aviso, moneda: 'USD' }));
 
 t.igual('cambio: descartar', leerCambioDeCorreo({ estado: 'descartado' }), { ok: true, cambio: { estado: 'descartado' } });
 t.cierto('cambio: anotado sin movimiento no pasa', !leerCambioDeCorreo({ estado: 'anotado' }).ok);

@@ -1620,12 +1620,18 @@ export async function correosYaVistos(db: Db, ids: string[]): Promise<Set<string
   return vistos;
 }
 
-/** Guarda los avisos leídos. Los repetidos se ignoran: la clave es el id del correo. */
+/**
+ * Guarda los avisos leídos. Los repetidos se ignoran: la clave es el id del correo.
+ *
+ * Devuelve solo los que entraron recién, ya como filas: son los únicos que la
+ * revisión puede anotar sola. Si dos revisiones se pisan, cada aviso lo
+ * devuelve una sola de las dos, y así no se anota dos veces.
+ */
 export async function guardarCorreosLeidos(
   db: Db,
   leidos: { gmail_id: string; recibido: string; leido_por: 'regla' | 'ia'; movimiento: MovimientoDeCorreo }[],
-): Promise<number> {
-  if (leidos.length === 0) return 0;
+): Promise<CorreoGuardado[]> {
+  if (leidos.length === 0) return [];
   const { data, error } = await db.supabase
     .from('email_movimientos')
     .upsert(leidos.map(l => ({
@@ -1644,9 +1650,60 @@ export async function guardarCorreosLeidos(
       leido_por: l.leido_por,
       recibido: l.recibido,
     })), { onConflict: 'user_id,gmail_id', ignoreDuplicates: true })
-    .select('id');
+    .select('*');
   if (error) fallar('No se pudieron guardar los avisos del correo', error);
-  return (data ?? []).length;
+  return ((data ?? []) as Record<string, unknown>[]).map(filaACorreo);
+}
+
+/**
+ * La cuenta donde caen los avisos que se anotan solos.
+ *
+ * Primero, la del último aviso que la persona anotó: si los confirmaba en
+ * "Personal", siguen yendo a "Personal" aunque tenga cinco cuentas. Si todavía
+ * no anotó ninguno, la cuenta personal suya más vieja, que es la que la app le
+ * creó al entrar. Una compartida no: ahí lo ven otros, y eso lo decide la
+ * persona. Sin ninguna de las dos, null, y los avisos esperan como siempre.
+ */
+export async function cuentaDelCorreo(db: Db): Promise<Ledger | null> {
+  const { data: ultimo, error } = await db.supabase
+    .from('email_movimientos')
+    .select('created_at, transactions(ledger_id)')
+    .eq('user_id', db.userId).eq('estado', 'anotado').not('transaction_id', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error && !faltaLaTabla(error, 'email_movimientos')) fallar('No se pudo leer el último aviso anotado', error);
+  const fila = (ultimo ?? [])[0] as Record<string, unknown> | undefined;
+  const tx = (Array.isArray(fila?.transactions) ? fila?.transactions[0] : fila?.transactions) as
+    { ledger_id?: string | null } | null | undefined;
+  if (tx?.ledger_id) {
+    // getLedgerById comprueba el acceso: si ya no es miembro, se busca otra.
+    const cuenta = await getLedgerById(db, tx.ledger_id);
+    if (cuenta) return cuenta;
+  }
+
+  const { data: propias, error: errPropias } = await db.supabase
+    .from('ledger_members').select('ledger_id')
+    .eq('user_id', db.userId).eq('role', 'owner');
+  if (errPropias) fallar('No se pudieron leer las cuentas', errPropias);
+  const ids = (propias ?? []).map(m => m.ledger_id as string);
+  if (ids.length === 0) return null;
+
+  const { data: cuentas, error: errCuentas } = await db.supabase
+    .from('ledgers').select('*')
+    .in('id', ids).eq('type', 'personal')
+    .order('created_at', { ascending: true });
+  if (errCuentas) fallar('No se pudieron leer las cuentas', errCuentas);
+  const { data: miembros } = await db.supabase
+    .from('ledger_members').select('ledger_id').in('ledger_id', ids);
+  const compartidas = new Set<string>();
+  const vistos = new Map<string, number>();
+  for (const m of (miembros ?? []) as { ledger_id: string }[]) {
+    const n = (vistos.get(m.ledger_id) ?? 0) + 1;
+    vistos.set(m.ledger_id, n);
+    if (n > 1) compartidas.add(m.ledger_id);
+  }
+  const personal = ((cuentas ?? []) as Record<string, unknown>[]).find(c => !compartidas.has(c.id as string));
+  return personal ? rowToLedger(personal) : null;
 }
 
 /** Anota cuándo se revisó y si Google pide reconectar. */

@@ -57,6 +57,15 @@ export function posibleRepetido(
   return igual ? { descripcion: igual.description, fecha: igual.date } : null;
 }
 
+/**
+ * ¿Este aviso se puede anotar sin preguntar? Lo leyó una regla (no la IA), no
+ * es plata entre cuentas propias y está en pesos: el movimiento no guarda la
+ * moneda. Si ya hay algo anotado igual se mira aparte, con `posibleRepetido`.
+ */
+export function seAnotaSolo(c: Pick<CorreoGuardado, 'leido_por' | 'propia' | 'moneda'>): boolean {
+  return c.leido_por === 'regla' && !c.propia && c.moneda === 'DOP';
+}
+
 /** La categoría sugerida: lo aprendido de este comercio, las reglas, o "Otros". */
 export function categoriaSugerida(
   m: Pick<MovimientoDeCorreo, 'tipo' | 'comercio' | 'descripcion' | 'matchKey'>,

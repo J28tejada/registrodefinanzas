@@ -1,6 +1,7 @@
 /**
- * Revisar el correo de una persona: bajar los avisos nuevos, leerlos y dejarlos
- * por confirmar. SOLO SERVIDOR: usa la clave de Google y la de la IA.
+ * Revisar el correo de una persona: bajar los avisos nuevos, leerlos, anotar
+ * solos los claros y dejar el resto por confirmar. SOLO SERVIDOR: usa la clave
+ * de Google y la de la IA.
  *
  * La corren la pantalla del correo (con la sesión de la persona) y la revisión
  * de cada pocas horas (con la service role, una persona a la vez). Las dos
@@ -16,12 +17,15 @@ import {
 import { buscarAvisos, PermisoVencido, type CorreoDeGmail } from '../gmail';
 import { claveDeComercio, enmascarar, limpiarComercio } from '../extractos/sanear';
 import { aplanar, bancoDe, esPublicidad, leerCorreo, leerMonto, MAX_DESCRIPCION, type MovimientoDeCorreo } from './leer';
+import { anotarSolos } from './anotar';
 
 export interface ResultadoDeRevision {
   /** Correos nuevos que se miraron. */
   revisados: number;
   /** Avisos que quedaron por confirmar. */
   nuevos: number;
+  /** Avisos que se anotaron solos, sin esperar a nadie. */
+  anotados: number;
   /** Avisos de un banco que no se pudieron leer, ni con la IA. */
   sinEntender: number;
   reconectar?: true;
@@ -39,7 +43,7 @@ const MAX_IA = 8;
 
 export async function revisarCorreo(db: Db): Promise<ResultadoDeRevision> {
   const conexion = await getEmailConnection(db);
-  if (!conexion) return { revisados: 0, nuevos: 0, sinEntender: 0 };
+  if (!conexion) return { revisados: 0, nuevos: 0, anotados: 0, sinEntender: 0 };
   const ultimo = await ultimoEscaneo(db);
 
   let correos: CorreoDeGmail[];
@@ -51,7 +55,7 @@ export async function revisarCorreo(db: Db): Promise<ResultadoDeRevision> {
   } catch (err) {
     if (err instanceof PermisoVencido) {
       await marcarEscaneoDelCorreo(db, { necesita_reconectar: true });
-      return { revisados: 0, nuevos: 0, sinEntender: 0, reconectar: true };
+      return { revisados: 0, nuevos: 0, anotados: 0, sinEntender: 0, reconectar: true };
     }
     throw err;
   }
@@ -74,10 +78,14 @@ export async function revisarCorreo(db: Db): Promise<ResultadoDeRevision> {
     else sinEntender++;
   }
 
-  const nuevos = await guardarCorreosLeidos(db, leidos);
+  const guardados = await guardarCorreosLeidos(db, leidos);
+  // Si anotar falla entero (la base no responde), los avisos ya quedaron
+  // guardados y esperan en la pantalla: la revisión no se pierde por eso.
+  const anotados = await anotarSolos(db, guardados).catch(() => 0);
+  const nuevos = guardados.length - anotados;
   await marcarEscaneoDelCorreo(db, { ultimo_escaneo: new Date().toISOString(), necesita_reconectar: false });
-  console.log(`[correo] revisados ${correos.length}, por confirmar ${nuevos}, con IA ${conIa}, sin entender ${sinEntender}`);
-  return { revisados: correos.length, nuevos, sinEntender };
+  console.log(`[correo] revisados ${correos.length}, anotados solos ${anotados}, por confirmar ${nuevos}, con IA ${conIa}, sin entender ${sinEntender}`);
+  return { revisados: correos.length, nuevos, anotados, sinEntender };
 }
 
 async function ultimoEscaneo(db: Db): Promise<string | null> {
