@@ -284,7 +284,7 @@ function EmailPageInner() {
                             {entra ? '+' : '−'}{fmt.money(c.centavos / 100)}
                           </p>
                         </div>
-                        <p className="text-xs text-tinta-2 mt-0.5">{metaDe(c, fmt.date)}</p>
+                        <p className="text-xs text-tinta-2 mt-0.5">{metaDe(c, fmt.date, fmt.time)}</p>
                         {pistas.map(p => (
                           <p key={p} className="flex items-start gap-1.5 text-xs text-tinta-2 mt-1">
                             <Info className="w-3.5 h-3.5 mt-px text-tinta-3 flex-shrink-0" />

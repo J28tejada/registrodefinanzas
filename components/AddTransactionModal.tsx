@@ -183,6 +183,10 @@ export default function AddTransactionModal({
           // movimiento conserva con qué se pagó.
           payment_method: cardId ? (cards.find(c => c.id === cardId)?.name ?? null) : null,
           source: borradorInicial?.source ?? (interpretation ? 'voice' : 'manual'),
+          // La hora del aviso del banco, si vino de uno. Si se cambió el día, ya
+          // no es la hora de este movimiento, y no se manda.
+          hora: !editingTransaction && borradorInicial?.hora && form.date === borradorInicial.date
+            ? borradorInicial.hora : undefined,
         }),
       });
       if (!res.ok) throw new Error('Error al guardar');

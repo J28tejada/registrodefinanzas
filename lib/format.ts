@@ -10,6 +10,8 @@ export interface Formatters {
   amount(amount: number): string;
   /** Una fecha YYYY-MM-DD, legible. */
   date(iso: string): string;
+  /** Una hora 'HH:MM', legible: '2:05 p. m.' o '14:05' según el idioma elegido. */
+  time(hora: string): string;
   /** YYYY-MM-DD de hoy en la zona del usuario. */
   today(): string;
   /** "lunes, 28 de julio de 2026, 21:04" — para que el modelo resuelva "ayer". */
@@ -38,6 +40,7 @@ export function makeFormatters(config?: Partial<FormatConfig> | null): Formatter
     money: (amount: number) => money.format(amount),
     amount: (amount: number) => numero.format(amount),
     date: (iso: string) => formatearFecha(iso, resuelto),
+    time: (hora: string) => formatearHora(hora, resuelto),
     today: () => hoyEnZona(resuelto.timezone),
     now: () => ahoraEnZona(resuelto),
     monthLabel: (iso: string) => etiquetaDeMes(iso, resuelto),
@@ -65,6 +68,22 @@ function crearFormatoNumero(locale: string): Intl.NumberFormat {
     return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   } catch {
     return new Intl.NumberFormat(DEFAULT_SETTINGS.locale, { maximumFractionDigits: 2 });
+  }
+}
+
+/**
+ * La hora es la de un reloj de pared, sin zona (la que dio el banco): se arma y
+ * se muestra en UTC, igual que la fecha, para que no se corra según la zona.
+ * Si va con a. m./p. m. o en 24 horas lo decide el idioma del usuario.
+ */
+function formatearHora(hora: string, c: FormatConfig): string {
+  const m = /^(\d{2}):(\d{2})/.exec(hora);
+  if (!m) return hora;
+  const instante = new Date(Date.UTC(2000, 0, 1, Number(m[1]), Number(m[2])));
+  try {
+    return new Intl.DateTimeFormat(c.locale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(instante);
+  } catch {
+    return `${m[1]}:${m[2]}`;
   }
 }
 

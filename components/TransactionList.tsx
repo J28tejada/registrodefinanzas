@@ -123,7 +123,8 @@ export default function TransactionList({ transactions, onEdit, onDelete, loadin
                   {tx.subcategory && <span className="text-tinta-3"> › {tx.subcategory}</span>}
                 </span>
                 <span>·</span>
-                <span>{fmt.date(tx.date)}</span>
+                {/* La hora, cuando se sabe: hoy solo la traen los avisos del banco. */}
+                <span>{fmt.date(tx.date)}{tx.hora ? `, ${fmt.time(tx.hora)}` : ''}</span>
                 {/* Solo cuando lo cargó otro: en lo propio sería ruido en cada fila. */}
                 {tx.author_name && tx.author_id !== miId && (
                   <>

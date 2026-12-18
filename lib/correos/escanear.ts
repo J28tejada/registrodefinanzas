@@ -16,7 +16,9 @@ import {
 } from '../db';
 import { buscarAvisos, PermisoVencido, type CorreoDeGmail } from '../gmail';
 import { claveDeComercio, enmascarar, limpiarComercio } from '../extractos/sanear';
-import { aplanar, bancoDe, esPublicidad, leerCorreo, leerMonto, MAX_DESCRIPCION, type MovimientoDeCorreo } from './leer';
+import {
+  aplanar, bancoDe, esPublicidad, horaDelCorreo, leerCorreo, leerMonto, MAX_DESCRIPCION, type MovimientoDeCorreo,
+} from './leer';
 import { anotarSolos } from './anotar';
 
 export interface ResultadoDeRevision {
@@ -133,7 +135,9 @@ Respondé SOLO con JSON, sin markdown:
     const ultimos4 = typeof j.ultimos4 === 'string' && /^\d{4}$/.test(j.ultimos4) ? j.ultimos4 : null;
     return {
       banco: bancoDe(c.de) ?? 'otro',
-      tipo, ...monto, fecha, comercio,
+      // A la IA no se le pide la hora: con la del correo alcanza, y es una cosa
+      // menos que puede inventar.
+      tipo, ...monto, fecha, hora: horaDelCorreo(c.recibido, fecha), comercio,
       descripcion: enmascarar(comercio || c.asunto).slice(0, MAX_DESCRIPCION),
       matchKey: claveDeComercio(crudo), ultimos4, propia: false,
     };

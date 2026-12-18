@@ -7,7 +7,7 @@
  * el lector.
  */
 import { crear } from './aserciones';
-import { aTexto, aplanar, esSalida, leerCorreo, leerMonto, type CorreoCrudo } from '@/lib/correos/leer';
+import { aTexto, aplanar, esSalida, horaDelCorreo, horaEn, leerCorreo, leerMonto, type CorreoCrudo } from '@/lib/correos/leer';
 import { borradorDelCorreo, posibleRepetido, seAnotaSolo, type CorreoGuardado } from '@/lib/correos/sugerir';
 import { leerCambioDeCorreo } from '@/lib/correos-campos';
 import type { Card, Category } from '@/lib/types';
@@ -42,6 +42,11 @@ t.igual('monto en dólares', leerMonto('US$12.50'), { centavos: 1250, moneda: 'U
 t.igual('monto sin coma de miles', leerMonto('RD$ 8800.00'), { centavos: 880000, moneda: 'DOP' });
 t.igual('una referencia no es plata', leerMonto('Número 243771848105'), null);
 t.igual('el HTML se hace texto por celdas', aplanar(aTexto('<table><tr><td>Monto:</td><td>DOP&nbsp;500.00</td></tr></table>')), 'Monto: DOP 500.00');
+t.igual('hora: a. m. y p. m., con y sin puntos', [horaEn('11:02 AM'), horaEn('2:37 P. M.'), horaEn('12:15 AM'), horaEn('12:15 PM')], ['11:02', '14:37', '00:15', '12:15']);
+t.igual('hora: en 24 horas y con segundos', [horaEn('14:05'), horaEn('08:26:59 PM')], ['14:05', '20:26']);
+t.igual('hora: lo que no es una hora no se inventa', [horaEn('Ref. 2026'), horaEn('13:05 PM'), horaEn('25:00')], [null, null, null]);
+t.igual('hora del correo: UTC−4, el mismo día', horaDelCorreo('2026-03-15T02:04:14Z', '2026-03-14'), '22:04');
+t.igual('hora del correo: si llegó otro día, no se sabe', horaDelCorreo('2026-03-16T15:00:00Z', '2026-03-14'), null);
 t.igual('sin el guion invisible de los teléfonos', aplanar('809­-544'), '809-544');
 
 // ── Popular ─────────────────────────────────────────────────────────────────
@@ -51,6 +56,7 @@ t.igual('sin el guion invisible de los teléfonos', aplanar('809­-544'), '809-5
   t.cierto('consumo del Popular se lee', r.ok);
   if (r.ok) {
     t.igual('consumo: tipo, monto, fecha', [r.movimiento.tipo, r.movimiento.centavos, r.movimiento.fecha], ['consumo', 125000, '2026-03-14']);
+    t.igual('consumo del Popular: sin hora en el aviso, la de llegada del correo', r.movimiento.hora, '22:04');
     t.igual('consumo: tarjeta', r.movimiento.ultimos4, '4321');
     t.igual('consumo: comercio limpio', r.movimiento.comercio, 'Supermercado Luna Sd');
     t.igual('consumo: clave para aprender', r.movimiento.matchKey, 'supermercado luna');
@@ -83,6 +89,7 @@ En caso de requerir mayor información o no reconocer la transacción, puede com
   t.cierto('depósito del Popular se lee', r.ok);
   if (r.ok) t.igual('depósito: tipo, monto, fecha, cuenta',
     [r.movimiento.tipo, r.movimiento.centavos, r.movimiento.fecha, r.movimiento.ultimos4], ['deposito', 300000, '2026-03-13', '9876']);
+  if (r.ok) t.igual('depósito del Popular: el correo llegó a las 9:58 p. m. del mismo día', r.movimiento.hora, '21:58');
 }
 
 t.igual('la publicidad del banco no es un movimiento', leerCorreo({
@@ -120,6 +127,7 @@ t.igual('otro remitente no se lee con reglas', leerCorreo({
   t.cierto('transferencia enviada de Banreservas se lee', r.ok);
   if (r.ok) {
     t.igual('transferencia: tipo, monto, fecha', [r.movimiento.tipo, r.movimiento.centavos, r.movimiento.fecha], ['transferencia_enviada', 75000, '2026-03-14']);
+    t.igual('transferencia: la hora del aviso', r.movimiento.hora, '11:02');
     t.igual('transferencia: la nota es la descripción', r.movimiento.descripcion, 'almuerzo del viernes');
     t.igual('transferencia: a quién, corto', r.movimiento.comercio, 'Carlos R.');
     t.igual('transferencia: cuenta propia y clave del destino', [r.movimiento.ultimos4, r.movimiento.matchKey], ['1111', 'a:2222']);
@@ -141,6 +149,7 @@ t.igual('otro remitente no se lee con reglas', leerCorreo({
   });
   t.cierto('retiro sin tarjeta de Banreservas se lee', r.ok);
   if (r.ok) t.igual('retiro TuEfectivo', [r.movimiento.tipo, r.movimiento.centavos, r.movimiento.fecha, r.movimiento.ultimos4], ['retiro', 200000, '2026-03-08', '1111']);
+  if (r.ok) t.igual('retiro TuEfectivo: la hora del aviso, en 24 horas', r.movimiento.hora, '20:26');
 }
 
 {
@@ -185,6 +194,7 @@ ${fila('Fecha/Hora', '02 de Marzo 2026 - 08:26 PM')}${fila('Numero de referencia
   if (r.ok) t.igual('depósito: de quién y cuándo',
     [r.movimiento.tipo, r.movimiento.centavos, r.movimiento.fecha, r.movimiento.comercio, r.movimiento.ultimos4],
     ['deposito', 450000, '2026-03-30', 'Luisa M.', '1111']);
+  if (r.ok) t.igual('depósito de Banreservas: "2:37 P. M." es 14:37', r.movimiento.hora, '14:37');
 }
 
 {
@@ -210,6 +220,7 @@ ${fila('Fecha/Hora', '02 de Marzo 2026 - 08:26 PM')}${fila('Numero de referencia
   if (r.ok) t.igual('recibida: de quién, cuánto, cuándo',
     [r.movimiento.tipo, r.movimiento.centavos, r.movimiento.fecha, r.movimiento.comercio, r.movimiento.ultimos4],
     ['transferencia_recibida', 180000, '2026-03-04', 'Pedro S.', '1111']);
+  if (r.ok) t.igual('recibida: la hora del aviso', r.movimiento.hora, '14:31');
 }
 
 // ── Qik ─────────────────────────────────────────────────────────────────────
@@ -231,6 +242,7 @@ ${fila('Fecha/Hora', '02 de Marzo 2026 - 08:26 PM')}${fila('Numero de referencia
       [r.movimiento.tipo, r.movimiento.centavos, r.movimiento.comercio, r.movimiento.ultimos4], ['consumo', 231540, 'Farmacia Estrella', '7777']);
     // 03-08-2026 llegado el 9 de marzo es el 8 de marzo (mes-día), no el 3 de agosto.
     t.igual('Qik: la fecha mes-día se desempata con la llegada', r.movimiento.fecha, '2026-03-08');
+    t.igual('Qik: la hora del aviso, sin el (AST)', r.movimiento.hora, '20:31');
   }
 }
 
@@ -266,7 +278,7 @@ t.igual('un molde que no se conoce no se adivina', leerCorreo({
 
 const aviso: CorreoGuardado = {
   id: '00000000-0000-4000-8000-000000000001', gmail_id: 'g1', banco: 'popular', tipo: 'consumo',
-  centavos: 125005, moneda: 'DOP', fecha: '2026-03-14', comercio: 'Shell Centro', descripcion: 'Shell Centro',
+  centavos: 125005, moneda: 'DOP', fecha: '2026-03-14', hora: '22:00', comercio: 'Shell Centro', descripcion: 'Shell Centro',
   matchKey: 'shell centro', ultimos4: '4321', propia: false, leido_por: 'regla', estado: 'pendiente',
   transaction_id: null, recibido: '2026-03-15T02:00:00Z',
 };
@@ -280,6 +292,7 @@ const tarjeta = { id: 'card-1', last4: '4321', archived: false } as Card;
   const { tipo, borrador } = borradorDelCorreo(aviso, categorias, [], [tarjeta]);
   t.igual('borrador: gasto con el monto exacto', [tipo, borrador.amount], ['expense', '1250.05']);
   t.igual('borrador: fecha del banco, tarjeta por sus 4 y origen correo', [borrador.date, borrador.card_id, borrador.source], ['2026-03-14', 'card-1', 'ai']);
+  t.igual('borrador: la hora del aviso viaja con lo que se guarda', borrador.hora, '22:00');
   t.cierto('borrador: alguna categoría', !!borrador.category);
   const ingreso = borradorDelCorreo({ ...aviso, tipo: 'deposito', centavos: 5 }, categorias, [], [tarjeta]);
   t.igual('un ingreso no lleva tarjeta, y 5 centavos son 0.05', [ingreso.tipo, ingreso.borrador.card_id, ingreso.borrador.amount], ['income', '', '0.05']);

@@ -33,6 +33,12 @@ export interface MovimientoDeCorreo {
   moneda: 'DOP' | 'USD';
   /** Cuándo pasó, no cuándo llegó el correo. ISO. */
   fecha: string;
+  /**
+   * La hora en que pasó, 'HH:MM' de 24 horas, hora dominicana. La del aviso
+   * cuando la trae (Banreservas, Qik); si no, la de llegada del correo, que en
+   * los avisos del Popular es minutos después. Null si no se sabe.
+   */
+  hora: string | null;
   /** El comercio o la otra persona, limpio y corto ('Shell', 'Pedro P.'). Puede ser ''. */
   comercio: string;
   /** Lo que se anotaría de descripción. Máx. 120, con los números largos tapados. */
@@ -164,6 +170,41 @@ function fechaEnNumeros(texto: string, recibido: string): string | null {
 }
 
 /**
+ * '11:02 AM', '2:37 P. M.', '08:31 PM (AST)' o '14:05' → '14:05'. Null si no hay
+ * una hora que tenga sentido.
+ */
+export function horaEn(texto: string): string | null {
+  const m = /\b(\d{1,2}):(\d{2})(?::\d{2})?\s*(?:([ap])\.?\s*m\b\.?)?/i.exec(texto);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2]);
+  const mer = m[3]?.toLowerCase();
+  if (min > 59) return null;
+  if (mer) {
+    if (h < 1 || h > 12) return null;
+    if (mer === 'a' && h === 12) h = 0;
+    if (mer === 'p' && h !== 12) h += 12;
+  } else if (h > 23) {
+    return null;
+  }
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+/**
+ * La hora dominicana en que llegó el correo, si llegó el mismo día que dice el
+ * aviso: un aviso que llega al otro día no dice a qué hora pasó, y ahí es null.
+ *
+ * La República Dominicana está fija en UTC−4 todo el año, sin horario de
+ * verano: restar 4 horas alcanza, sin depender de la zona horaria del servidor.
+ */
+export function horaDelCorreo(recibido: string, fecha: string): string | null {
+  const t = new Date(recibido).getTime();
+  if (Number.isNaN(t)) return null;
+  const local = new Date(t - 4 * 3_600_000).toISOString();
+  return local.slice(0, 10) === fecha ? local.slice(11, 16) : null;
+}
+
+/**
  * Lo que dice una etiqueta, hasta la próxima etiqueta conocida.
  *
  * Banreservas pone dos puntos después de cada etiqueta, y exigirlos es lo que
@@ -194,7 +235,9 @@ const recortar = (s: string) => enmascarar(s.replace(/\s+/g, ' ').trim()).slice(
 
 // ─── Los moldes ──────────────────────────────────────────────────────────────
 
-type Base = Omit<MovimientoDeCorreo, 'banco'>;
+// La hora es opcional en cada molde: el que la encuentra en el aviso la pone, y
+// si no, `leerCorreo` usa la de llegada del correo.
+type Base = Omit<MovimientoDeCorreo, 'banco' | 'hora'> & { hora?: string | null };
 
 function consumoPopular(plano: string, asunto: string, recibido: string): Base | 'no-aprobada' | null {
   const retiro = /retiro/i.test(asunto);
@@ -247,6 +290,7 @@ function banreservas(plano: string, asunto: string, recibido: string): Base | nu
     ?? campo(plano, 'Fecha/Hora', sig('Fecha/Hora')) ?? campo(plano, 'Fecha', sig('Fecha')) ?? '';
   const fecha = fechaEnPalabras(fechaTxt) ?? fechaEnNumeros(fechaTxt, recibido);
   if (!fecha) return null;
+  const hora = horaEn(fechaTxt);
 
   // El comentario libre que se escribe al transferir va justo después del monto.
   const nota = montoTxt ? montoTxt.replace(/^(RD\$|DOP|USD|US\$|RD)\s?[\d,]+\.\d{2}\s*/i, '').trim() : '';
@@ -254,7 +298,7 @@ function banreservas(plano: string, asunto: string, recibido: string): Base | nu
   if (/recibida/i.test(plano.slice(0, 200)) || /transferencia recibida/i.test(plano)) {
     const quien = persona(origen);
     return {
-      tipo: 'transferencia_recibida', ...monto, fecha, comercio: quien,
+      tipo: 'transferencia_recibida', ...monto, fecha, hora, comercio: quien,
       descripcion: recortar(quien ? `Transferencia de ${quien}` : 'Transferencia recibida'),
       matchKey: quien ? `de:${claveDeComercio(quien)}` : 'de:', ultimos4: ultimos4De(destino), propia: false,
     };
@@ -262,14 +306,14 @@ function banreservas(plano: string, asunto: string, recibido: string): Base | nu
   if (/dep[oó]sito|dep de/i.test(asunto + ' ' + transaccion)) {
     const quien = persona(campo(plano, 'Depositante', sig('Depositante')));
     return {
-      tipo: 'deposito', ...monto, fecha, comercio: quien,
+      tipo: 'deposito', ...monto, fecha, hora, comercio: quien,
       descripcion: recortar(quien ? `Depósito de ${quien}` : 'Depósito'),
       matchKey: 'dep:banreservas', ultimos4: ultimos4De(destino), propia: false,
     };
   }
   if (/retiro/i.test(transaccion)) {
     return {
-      tipo: 'retiro', ...monto, fecha, comercio: 'Retiro de efectivo',
+      tipo: 'retiro', ...monto, fecha, hora, comercio: 'Retiro de efectivo',
       descripcion: recortar(`Retiro de efectivo · ${transaccion}`), matchKey: 'retiro',
       ultimos4: ultimos4De(origen), propia: false,
     };
@@ -277,7 +321,7 @@ function banreservas(plano: string, asunto: string, recibido: string): Base | nu
   const quien = persona(destino);
   const aCuenta = ultimos4De(destino);
   return {
-    tipo: 'transferencia_enviada', ...monto, fecha, comercio: quien,
+    tipo: 'transferencia_enviada', ...monto, fecha, hora, comercio: quien,
     descripcion: recortar(nota || (quien ? `Transferencia a ${quien}` : transaccion || 'Transferencia')),
     matchKey: aCuenta ? `a:${aCuenta}` : 'a:', ultimos4: ultimos4De(origen), propia: false,
   };
@@ -287,18 +331,20 @@ function qik(plano: string, recibido: string): Base | null {
   const compra = /transacci[oó]n de\s+(RD\$|US\$)\s?([\d,]+\.\d{2})\s+en\s+(.+?)\s+con tu tarjeta.*?termina en\s+[\d*\s]*?(\d{4})\b/i.exec(plano);
   if (compra) {
     const monto = leerMonto(`${compra[1]}${compra[2]}`);
-    const fecha = fechaEnNumeros(campo(plano, 'Fecha y hora', ['Monto', 'Balance Disponible', 'Localidad'], false) ?? '', recibido);
+    const fechaTxt = campo(plano, 'Fecha y hora', ['Monto', 'Balance Disponible', 'Localidad'], false) ?? '';
+    const fecha = fechaEnNumeros(fechaTxt, recibido);
     if (!monto || !fecha) return null;
     const comercio = limpiarComercio(compra[3]);
     return {
-      tipo: 'consumo', ...monto, fecha, comercio, descripcion: recortar(comercio || 'Consumo con tarjeta'),
+      tipo: 'consumo', ...monto, fecha, hora: horaEn(fechaTxt), comercio, descripcion: recortar(comercio || 'Consumo con tarjeta'),
       matchKey: claveDeComercio(compra[3]), ultimos4: compra[4], propia: false,
     };
   }
   const toke = /Has recibido\s+(RD\$|US\$)\s?([\d,]+\.\d{2})\s+por parte de\s+(.+?)\s+en tu Cuenta.*?(\d{4})\b/i.exec(plano);
   if (toke) {
     const monto = leerMonto(`${toke[1]}${toke[2]}`);
-    const fecha = fechaEnPalabras(campo(plano, 'Fecha', ['Realizado por', 'Monto'], false) ?? '') ?? recibido.slice(0, 10);
+    const fechaTxt = campo(plano, 'Fecha', ['Realizado por', 'Monto'], false) ?? '';
+    const fecha = fechaEnPalabras(fechaTxt) ?? recibido.slice(0, 10);
     if (!monto) return null;
     // "¡Hola, Ana!" y "por parte de Ana ...": la plata la mandó la misma persona
     // desde otra cuenta. Es solo una sugerencia; se confirma igual.
@@ -306,7 +352,7 @@ function qik(plano: string, recibido: string): Base | null {
     const propia = !!saludo && toke[3].trim().split(/\s+/)[0].toLowerCase() === saludo;
     const quien = nombreCorto(toke[3]);
     return {
-      tipo: 'transferencia_recibida', ...monto, fecha, comercio: quien,
+      tipo: 'transferencia_recibida', ...monto, fecha, hora: horaEn(fechaTxt), comercio: quien,
       descripcion: recortar(propia ? 'Transferencia entre tus cuentas' : `Transferencia de ${quien}`),
       matchKey: `de:${claveDeComercio(toke[3])}`, ultimos4: toke[4], propia,
     };
@@ -346,7 +392,8 @@ export function leerCorreo(correo: CorreoCrudo): LecturaDeCorreo {
 
   if (leido === 'no-aprobada') return { ok: false, motivo: 'no-aprobada' };
   if (!leido) return { ok: false, motivo: 'no-entendido' };
-  return { ok: true, movimiento: { banco, ...leido } };
+  const hora = leido.hora ?? horaDelCorreo(correo.recibido, leido.fecha);
+  return { ok: true, movimiento: { banco, ...leido, hora } };
 }
 
 /** Sale plata de la cuenta: se anota como gasto. */

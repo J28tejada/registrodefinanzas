@@ -67,6 +67,7 @@ export async function anotarSolos(db: Db, nuevos: CorreoGuardado[]): Promise<num
         subcategory: borrador.category ? (borrador.subcategory || null) : null,
         description: c.descripcion,
         date: c.fecha,
+        hora: c.hora,
         source: 'ai',
         card_id: borrador.card_id || null,
       });

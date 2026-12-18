@@ -111,6 +111,7 @@ export function borradorDelCorreo(
       category: cat?.categoria ?? '',
       subcategory: cat?.subcategoria ?? '',
       card_id: tarjeta?.id ?? '',
+      hora: c.hora ?? '',
       source: 'ai',
     },
   };

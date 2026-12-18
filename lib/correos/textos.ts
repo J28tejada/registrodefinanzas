@@ -76,8 +76,12 @@ export function pistasDe(c: CorreoPorConfirmar, fechaLegible: (iso: string) => s
   return p;
 }
 
-/** 'Popular ··4321 · 14 mar'. */
-export function metaDe(c: CorreoPorConfirmar, fechaLegible: (iso: string) => string): string {
+/** 'Popular ··4321 · 14 mar, 2:05 p. m.'. La hora va solo si el aviso la tiene. */
+export function metaDe(
+  c: CorreoPorConfirmar,
+  fechaLegible: (iso: string) => string,
+  horaLegible: (hora: string) => string,
+): string {
   const banco = NOMBRE_DEL_BANCO[c.banco] + (c.ultimos4 ? ` ··${c.ultimos4}` : '');
-  return `${banco} · ${fechaLegible(c.fecha)}`;
+  return `${banco} · ${fechaLegible(c.fecha)}${c.hora ? `, ${horaLegible(c.hora)}` : ''}`;
 }
