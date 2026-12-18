@@ -144,7 +144,7 @@ t.igual('índice fuera del ciclo se recorta', [compraDelIndice(comun, -5), compr
 const tarjeta = (corte: number, pago: number): Card => ({
   id: 'x', name: 'x', kind: 'credit', last4: '', issuer: '', color: 'blue', archived: false,
   credit_limit: null, statement_day: corte, due_day: pago, opening_balance: 0,
-  opening_date: null, alerts: false, created_at: '2024-01-01T00:00:00Z',
+  opening_date: null, alerts: false, paid_due_date: null, created_at: '2024-01-01T00:00:00Z',
 });
 
 const dias: string[] = [];

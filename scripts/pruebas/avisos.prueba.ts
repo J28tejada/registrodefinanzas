@@ -114,4 +114,25 @@ const saldoDe = (c: Card, hoy: string) => new Map<string, CardBalance>([[c.id, c
   t.igual('corte el 31: la cuenta regresiva nunca va al reves', negativos, []);
 }
 
+// ─── "Marcar como pagada" esconde ese vencimiento y no el siguiente ───
+{
+  // Corte el 25, pago el 10: el 8 de octubre faltan dos días para el pago.
+  const sinMarcar = avisosDeTarjetas([base], saldoDe(base, '2026-10-08'));
+  t.igual('sin marcar, el pago avisa', sinMarcar.map(a => a.kind), ['due']);
+
+  const pagada = { ...base, paid_due_date: '2026-10-10' } as Card;
+  t.igual('marcado como pagado, no avisa', avisosDeTarjetas([pagada], saldoDe(pagada, '2026-10-08')), []);
+  t.igual('  ni el mismo dia del vencimiento',
+    avisosDeTarjetas([pagada], saldoDe(pagada, '2026-10-10')), []);
+
+  // El corte del 25 de octubre no tiene nada que ver con el pago marcado.
+  t.igual('  pero el corte avisa igual',
+    avisosDeTarjetas([pagada], saldoDe(pagada, '2026-10-23')).map(a => a.kind), ['statement']);
+
+  // El 8 de noviembre vence otro pago: la marca vieja ya no coincide.
+  const siguiente = avisosDeTarjetas([pagada], saldoDe(pagada, '2026-11-08'));
+  t.igual('el vencimiento del mes siguiente vuelve a avisar',
+    siguiente.map(a => [a.kind, a.date]), [['due', '2026-11-10']]);
+}
+
 t.resumen();

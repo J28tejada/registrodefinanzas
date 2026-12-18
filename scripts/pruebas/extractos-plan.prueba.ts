@@ -99,7 +99,7 @@ function card(id: string, extra: Partial<Card> = {}): Card {
   return {
     id, name: id, kind: 'savings', last4: '', issuer: '', color: 'blue', archived: false,
     credit_limit: null, statement_day: null, due_day: null, opening_balance: 0, opening_date: null,
-    alerts: false, created_at: '2026-01-01T00:00:00Z', ...extra,
+    alerts: false, paid_due_date: null, created_at: '2026-01-01T00:00:00Z', ...extra,
   };
 }
 

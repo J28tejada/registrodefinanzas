@@ -198,7 +198,7 @@ export default function Tablero() {
       {/* Lo que vence en los próximos días. Va arriba de los totales: una fecha
           de pago que se pasa cuesta un cargo por mora, y eso urge más que saber
           cuánto se gastó. */}
-      <AvisosDeTarjeta avisos={avisos} />
+      <AvisosDeTarjeta avisos={avisos} usuario={usuario} />
       <AvisoPorAsignar resumen={porAsignar} />
       <AvisoDelCorreo />
 

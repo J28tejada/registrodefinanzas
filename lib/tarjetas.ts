@@ -233,7 +233,10 @@ export function avisosDeTarjetas(
         daysBefore: ciclo.daysToStatement, balance,
       });
     }
-    if (ciclo.daysToDue >= 0 && ciclo.daysToDue <= dias) {
+    // Marcado como pagado a mano: ese vencimiento ya está resuelto, aunque el
+    // banco no haya avisado. El del mes que viene tiene otra fecha y avisa igual.
+    const yaPagado = card.paid_due_date === ciclo.nextDue;
+    if (!yaPagado && ciclo.daysToDue >= 0 && ciclo.daysToDue <= dias) {
       avisos.push({
         card, kind: 'due', date: ciclo.nextDue, daysBefore: ciclo.daysToDue, balance,
       });
