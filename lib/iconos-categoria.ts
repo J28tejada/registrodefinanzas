@@ -2,7 +2,7 @@ import {
   Baby, Banknote, Bike, BookOpen, Briefcase, Building2, Bus, Cake, Camera, Car,
   Church, Clapperboard, Cloud, Coffee, Coins, CreditCard, Dog, Droplet, Dumbbell,
   FolderOpen, Footprints, Fuel, Gamepad2, Gift, Globe, GraduationCap, Hammer,
-  Heart, HeartPulse, Home, Key, Landmark, Lightbulb, LucideIcon, Megaphone,
+  Heart, HeartPulse, Home, Hourglass, Key, Landmark, Lightbulb, LucideIcon, Megaphone,
   Monitor, Music, Package, Palmtree, PawPrint, Percent, Pill, Pizza, Plane, Printer,
   PiggyBank, RefreshCw, Receipt, Scale, Scissors, Shield, Shirt, ShoppingBag,
   ShoppingCart, Smartphone, Sofa, Sparkles, Sprout, Star, Stethoscope, Tag,
@@ -101,6 +101,7 @@ export const ICONOS_CATEGORIA: Record<string, LucideIcon> = {
   mundo: Globe,
   bebe: Baby,
   escudo: Shield,
+  espera: Hourglass,
 };
 /** El ícono genérico: el que le toca a una categoría que no eligió ninguno. */
 export const ICONO_POR_DEFECTO = Tag;

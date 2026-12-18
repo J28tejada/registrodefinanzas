@@ -9,6 +9,7 @@ import BarraDePresupuesto from '../componentes/BarraDePresupuesto';
 import ListaDeMovimientos from '../componentes/ListaDeMovimientos';
 import AvisosDeTarjeta from '../componentes/AvisosDeTarjeta';
 import AvisoDelCorreo from '../componentes/AvisoDelCorreo';
+import AvisoPorAsignar from '../componentes/AvisoPorAsignar';
 import { useCuenta } from '../componentes/ContextoDeCuenta';
 import { useSesion } from '../componentes/ContextoDeSesion';
 import { useAjustes, useFormatters } from '../componentes/ContextoDeAjustes';
@@ -19,6 +20,7 @@ import {
 } from '@compartido/db';
 import { limitesDelMes } from '@compartido/format';
 import { avisosDeTarjetas, AvisoDeTarjeta } from '@compartido/tarjetas';
+import { POR_ASIGNAR, ResumenPorAsignar, resumirPorAsignar } from '@compartido/por-asignar';
 import { BudgetProgress, LEDGER_COLOR_MAP, Summary, Transaction } from '@compartido/types';
 import { useColores } from '../lib/colores';
 
@@ -57,6 +59,7 @@ export default function Tablero() {
   const [recientes, setRecientes] = useState<Transaction[]>([]);
   const [presupuestos, setPresupuestos] = useState<BudgetProgress[]>([]);
   const [avisos, setAvisos] = useState<AvisoDeTarjeta[]>([]);
+  const [porAsignar, setPorAsignar] = useState<ResumenPorAsignar | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<'all' | 'income' | 'expense'>('all');
@@ -107,6 +110,19 @@ export default function Tablero() {
     })();
     return () => { vigente = false; };
   }, [usuario, transactionVersion, settings.timezone, fmt]);
+
+  /**
+   * Lo que quedó por asignar, de cualquier mes. Aparte, como los vencimientos:
+   * no depende del mes elegido y si falla el tablero se ve igual.
+   */
+  useEffect(() => {
+    if (!usuario) return;
+    let vigente = true;
+    getAllTransactions(db(usuario), { ledger_id: currentLedger?.id, category: POR_ASIGNAR })
+      .then(movs => { if (vigente) setPorAsignar(resumirPorAsignar(movs)); })
+      .catch(() => {});
+    return () => { vigente = false; };
+  }, [usuario, currentLedger?.id, transactionVersion]);
 
   const borrar = (id: string) => {
     // `confirm()` no existe en React Native: es un diálogo del sistema.
@@ -183,6 +199,7 @@ export default function Tablero() {
           de pago que se pasa cuesta un cargo por mora, y eso urge más que saber
           cuánto se gastó. */}
       <AvisosDeTarjeta avisos={avisos} />
+      <AvisoPorAsignar resumen={porAsignar} />
       <AvisoDelCorreo />
 
       {cargando ? (

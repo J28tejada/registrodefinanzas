@@ -9,6 +9,7 @@ import { useFormatters } from './ContextoDeAjustes';
 import { useCuenta } from './ContextoDeCuenta';
 import { useSesion } from './ContextoDeSesion';
 import { LEDGER_COLOR_MAP, Transaction, TransactionSource } from '@compartido/types';
+import { esPorAsignar } from '@compartido/por-asignar';
 import { useColores } from '../lib/colores';
 
 /**
@@ -109,7 +110,9 @@ export default function ListaDeMovimientos({
               </View>
 
               <View className="flex-row items-center gap-2 mt-0.5 flex-wrap">
-                <Texto className="text-xs text-tinta-2">
+                {/* Lo pendiente en el color de aviso: es lo único de la fila que
+                    pide que se haga algo. */}
+                <Texto className={`text-xs ${esPorAsignar(tx.category) ? 'text-aviso font-medium' : 'text-tinta-2'}`}>
                   {tx.category}
                   {/* El detalle pegado a su categoría y no como otro dato
                       suelto: "Alimentación · Supermercado" se lee como una
