@@ -231,6 +231,11 @@ export interface Card {
   opening_date: string | null;
   /** Avisar cuando se acercan el corte y el pago. */
   alerts: boolean;
+  /**
+   * El vencimiento que se marcó como pagado a mano, o null. Esconde el aviso de
+   * ESA fecha; el del mes siguiente aparece igual.
+   */
+  paid_due_date: string | null;
   created_at: string;
 }
 

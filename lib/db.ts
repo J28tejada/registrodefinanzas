@@ -1680,6 +1680,8 @@ function rowToCard(row: Record<string, unknown>): Card {
     opening_balance: Number(row.opening_balance ?? 0),
     opening_date: (row.opening_date as string) ?? null,
     alerts: row.alerts === undefined ? true : Boolean(row.alerts),
+    // Sin la 0027 corrida la columna no existe: ningún pago está marcado.
+    paid_due_date: (row.paid_due_date as string) ?? null,
     created_at: row.created_at as string,
   };
 }
@@ -1982,6 +1984,39 @@ export async function updateCard(
     if (errProp) fallar('Se renombró la tarjeta pero no sus movimientos', errProp);
   }
 
+  return { ok: true, card: rowToCard(data) };
+}
+
+/**
+ * Marca como pagado el vencimiento `fecha` de una tarjeta, o lo desmarca con
+ * null.
+ *
+ * Aparte de `updateCard` porque no es editar la tarjeta: es el botón del aviso,
+ * y tiene que poder decir "falta la migración" en vez de guardar lo demás y
+ * callarse, que es lo que hace `updateCard` sin las columnas del saldo.
+ *
+ * No toca el saldo ni anota un pago. Lo único que cambia es que el aviso de
+ * esa fecha deja de aparecer, en la app y en el chat.
+ */
+export async function marcarPagoHecho(
+  db: Db,
+  cardId: string,
+  fecha: string | null,
+): Promise<{ ok: true; card: Card } | { ok: false; error: string }> {
+  if (fecha !== null && !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+    return { ok: false, error: 'La fecha del pago es inválida.' };
+  }
+  const { data, error } = await db.supabase
+    .from('cards').update({ paid_due_date: fecha })
+    .eq('user_id', db.userId).eq('id', cardId).select().maybeSingle();
+  if (faltaLaColumna(error, 'paid_due_date')) {
+    return {
+      ok: false,
+      error: 'Falta actualizar la base de datos (migración 0027) para marcar el pago.',
+    };
+  }
+  if (error) fallar('No se pudo marcar el pago', error);
+  if (!data) return { ok: false, error: 'Esa tarjeta no existe.' };
   return { ok: true, card: rowToCard(data) };
 }
 

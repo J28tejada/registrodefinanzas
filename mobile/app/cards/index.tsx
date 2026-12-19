@@ -124,7 +124,7 @@ export default function Billetera() {
         </View>
       ) : null}
 
-      <AvisosDeTarjeta avisos={avisos} />
+      <AvisosDeTarjeta avisos={avisos} usuario={usuario} />
 
       {creando && usuario ? (
         <FormularioDeTarjeta

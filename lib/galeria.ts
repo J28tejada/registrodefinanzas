@@ -152,7 +152,7 @@ const tarjeta = (campos: Partial<Card>): Card => ({
   id: 'tarjeta-1', name: 'Visa Popular', kind: 'credit', last4: '4821',
   issuer: 'Banco Popular', color: 'blue', archived: false,
   credit_limit: 80000, statement_day: 25, due_day: 10,
-  opening_balance: 0, opening_date: null, alerts: true,
+  opening_balance: 0, opening_date: null, alerts: true, paid_due_date: null,
   created_at: '2026-01-01T00:00:00Z', ...campos,
 });
 
