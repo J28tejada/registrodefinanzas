@@ -137,6 +137,8 @@ export interface Transaction {
   subcategory?: string | null;
   description: string;
   date: string;
+  /** La hora en que pasó, 'HH:MM', si se sabe. Hoy solo la traen los avisos del banco. */
+  hora?: string | null;
   createdAt: string;
   source: TransactionSource;
   /** Ruta del comprobante en el bucket `receipts`, si nació de una foto. */
@@ -622,6 +624,8 @@ export interface BorradorDeMovimiento {
   category?: string;
   subcategory?: string;
   card_id?: string;
+  /** La hora del aviso del banco, 'HH:MM'. No se muestra en el formulario: viaja con lo que se guarda. */
+  hora?: string;
   /** Con qué origen se guarda: 'ai' para lo que vino del correo. */
   source?: TransactionSource;
 }

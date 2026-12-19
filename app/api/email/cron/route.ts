@@ -32,17 +32,18 @@ export async function GET(req: NextRequest) {
   const { data, error } = await supabase.from('email_connections').select('*');
   if (error) return NextResponse.json({ motivo: 'No se pudieron leer las conexiones' }, { status: 500 });
 
-  let personas = 0, nuevos = 0, fallas = 0;
+  let personas = 0, nuevos = 0, anotados = 0, fallas = 0;
   for (const c of (data ?? []) as { user_id: string; necesita_reconectar?: boolean }[]) {
     if (c.necesita_reconectar) continue;
     try {
       const r = await revisarCorreo({ supabase, userId: c.user_id });
       personas++;
       nuevos += r.nuevos;
+      anotados += r.anotados;
     } catch {
       fallas++;
     }
   }
-  console.log(`[correo] cron: ${personas} personas, ${nuevos} por confirmar, ${fallas} fallas`);
-  return NextResponse.json({ personas, nuevos, fallas });
+  console.log(`[correo] cron: ${personas} personas, ${anotados} anotados solos, ${nuevos} por confirmar, ${fallas} fallas`);
+  return NextResponse.json({ personas, nuevos, anotados, fallas });
 }

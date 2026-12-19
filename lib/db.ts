@@ -476,6 +476,11 @@ export async function acceptInvite(
 
 // ─── Movimientos ──────────────────────────────────────────────────────────────
 
+/** Postgres devuelve '14:05:00'; la app usa '14:05'. */
+function aHora(valor: unknown): string | null {
+  return typeof valor === 'string' && /^\d{2}:\d{2}/.test(valor) ? valor.slice(0, 5) : null;
+}
+
 function rowToTransaction(row: Record<string, unknown>): Transaction {
   return {
     id: row.id as string,
@@ -487,6 +492,7 @@ function rowToTransaction(row: Record<string, unknown>): Transaction {
     subcategory: (row.subcategory as string) ?? null,
     description: row.description as string,
     date: row.date as string,
+    hora: aHora(row.hora),
     createdAt: row.created_at as string,
     source: ((row.source as string) || 'manual') as Transaction['source'],
     receipt_url: (row.receipt_url as string) ?? null,
@@ -630,8 +636,16 @@ export async function createTransaction(
     payment_method: datos.payment_method ?? null,
     card_id: datos.card_id ?? null,
   };
+  // Solo si la hay: así lo que se anota sin hora no depende de la migración 0026.
+  if (datos.hora) fila.hora = datos.hora;
 
   let { data, error } = await db.supabase.from('transactions').insert(fila).select().single();
+
+  // Sin la migración 0026 la columna no existe: la hora se pierde, el movimiento no.
+  if (faltaLaColumna(error, 'hora')) {
+    delete fila.hora;
+    ({ data, error } = await db.supabase.from('transactions').insert(fila).select().single());
+  }
 
   // Sin la migración de tarjetas corrida, `card_id` no existe. Anotar el gasto
   // importa mucho más que enlazarlo con la tarjeta: se guarda igual, y el medio
@@ -1527,6 +1541,7 @@ function filaACorreo(f: Record<string, unknown>): CorreoGuardado {
     centavos: Number(f.centavos),
     moneda: f.moneda as CorreoGuardado['moneda'],
     fecha: f.fecha as string,
+    hora: aHora(f.hora),
     comercio: (f.comercio as string) ?? '',
     descripcion: (f.descripcion as string) ?? '',
     matchKey: (f.match_key as string) ?? '',
@@ -1620,33 +1635,98 @@ export async function correosYaVistos(db: Db, ids: string[]): Promise<Set<string
   return vistos;
 }
 
-/** Guarda los avisos leídos. Los repetidos se ignoran: la clave es el id del correo. */
+/**
+ * Guarda los avisos leídos. Los repetidos se ignoran: la clave es el id del correo.
+ *
+ * Devuelve solo los que entraron recién, ya como filas: son los únicos que la
+ * revisión puede anotar sola. Si dos revisiones se pisan, cada aviso lo
+ * devuelve una sola de las dos, y así no se anota dos veces.
+ */
 export async function guardarCorreosLeidos(
   db: Db,
   leidos: { gmail_id: string; recibido: string; leido_por: 'regla' | 'ia'; movimiento: MovimientoDeCorreo }[],
-): Promise<number> {
-  if (leidos.length === 0) return 0;
-  const { data, error } = await db.supabase
+): Promise<CorreoGuardado[]> {
+  if (leidos.length === 0) return [];
+  const filas: Record<string, unknown>[] = leidos.map(l => ({
+    user_id: db.userId,
+    gmail_id: l.gmail_id,
+    banco: l.movimiento.banco,
+    tipo: l.movimiento.tipo,
+    centavos: l.movimiento.centavos,
+    moneda: l.movimiento.moneda,
+    fecha: l.movimiento.fecha,
+    hora: l.movimiento.hora,
+    comercio: l.movimiento.comercio.slice(0, 60),
+    descripcion: l.movimiento.descripcion.slice(0, 120),
+    match_key: l.movimiento.matchKey.slice(0, 60),
+    ultimos4: l.movimiento.ultimos4,
+    propia: l.movimiento.propia,
+    leido_por: l.leido_por,
+    recibido: l.recibido,
+  }));
+  const guardar = () => db.supabase
     .from('email_movimientos')
-    .upsert(leidos.map(l => ({
-      user_id: db.userId,
-      gmail_id: l.gmail_id,
-      banco: l.movimiento.banco,
-      tipo: l.movimiento.tipo,
-      centavos: l.movimiento.centavos,
-      moneda: l.movimiento.moneda,
-      fecha: l.movimiento.fecha,
-      comercio: l.movimiento.comercio.slice(0, 60),
-      descripcion: l.movimiento.descripcion.slice(0, 120),
-      match_key: l.movimiento.matchKey.slice(0, 60),
-      ultimos4: l.movimiento.ultimos4,
-      propia: l.movimiento.propia,
-      leido_por: l.leido_por,
-      recibido: l.recibido,
-    })), { onConflict: 'user_id,gmail_id', ignoreDuplicates: true })
-    .select('id');
+    .upsert(filas, { onConflict: 'user_id,gmail_id', ignoreDuplicates: true })
+    .select('*');
+  let { data, error } = await guardar();
+  // Sin la migración 0026 no hay columna para la hora: se guarda el aviso sin ella.
+  if (faltaLaColumna(error, 'hora')) {
+    for (const f of filas) delete f.hora;
+    ({ data, error } = await guardar());
+  }
   if (error) fallar('No se pudieron guardar los avisos del correo', error);
-  return (data ?? []).length;
+  return ((data ?? []) as Record<string, unknown>[]).map(filaACorreo);
+}
+
+/**
+ * La cuenta donde caen los avisos que se anotan solos.
+ *
+ * Primero, la del último aviso que la persona anotó: si los confirmaba en
+ * "Personal", siguen yendo a "Personal" aunque tenga cinco cuentas. Si todavía
+ * no anotó ninguno, la cuenta personal suya más vieja, que es la que la app le
+ * creó al entrar. Una compartida no: ahí lo ven otros, y eso lo decide la
+ * persona. Sin ninguna de las dos, null, y los avisos esperan como siempre.
+ */
+export async function cuentaDelCorreo(db: Db): Promise<Ledger | null> {
+  const { data: ultimo, error } = await db.supabase
+    .from('email_movimientos')
+    .select('created_at, transactions(ledger_id)')
+    .eq('user_id', db.userId).eq('estado', 'anotado').not('transaction_id', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error && !faltaLaTabla(error, 'email_movimientos')) fallar('No se pudo leer el último aviso anotado', error);
+  const fila = (ultimo ?? [])[0] as Record<string, unknown> | undefined;
+  const tx = (Array.isArray(fila?.transactions) ? fila?.transactions[0] : fila?.transactions) as
+    { ledger_id?: string | null } | null | undefined;
+  if (tx?.ledger_id) {
+    // getLedgerById comprueba el acceso: si ya no es miembro, se busca otra.
+    const cuenta = await getLedgerById(db, tx.ledger_id);
+    if (cuenta) return cuenta;
+  }
+
+  const { data: propias, error: errPropias } = await db.supabase
+    .from('ledger_members').select('ledger_id')
+    .eq('user_id', db.userId).eq('role', 'owner');
+  if (errPropias) fallar('No se pudieron leer las cuentas', errPropias);
+  const ids = (propias ?? []).map(m => m.ledger_id as string);
+  if (ids.length === 0) return null;
+
+  const { data: cuentas, error: errCuentas } = await db.supabase
+    .from('ledgers').select('*')
+    .in('id', ids).eq('type', 'personal')
+    .order('created_at', { ascending: true });
+  if (errCuentas) fallar('No se pudieron leer las cuentas', errCuentas);
+  const { data: miembros } = await db.supabase
+    .from('ledger_members').select('ledger_id').in('ledger_id', ids);
+  const compartidas = new Set<string>();
+  const vistos = new Map<string, number>();
+  for (const m of (miembros ?? []) as { ledger_id: string }[]) {
+    const n = (vistos.get(m.ledger_id) ?? 0) + 1;
+    vistos.set(m.ledger_id, n);
+    if (n > 1) compartidas.add(m.ledger_id);
+  }
+  const personal = ((cuentas ?? []) as Record<string, unknown>[]).find(c => !compartidas.has(c.id as string));
+  return personal ? rowToLedger(personal) : null;
 }
 
 /** Anota cuándo se revisó y si Google pide reconectar. */

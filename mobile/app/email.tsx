@@ -275,7 +275,7 @@ export default function Correo() {
                           {entra ? '+' : '−'}{fmt.money(c.centavos / 100)}
                         </Texto>
                       </View>
-                      <Texto className="text-xs text-tinta-2 mt-0.5">{metaDe(c, fmt.date)}</Texto>
+                      <Texto className="text-xs text-tinta-2 mt-0.5">{metaDe(c, fmt.date, fmt.time)}</Texto>
                       {pistas.map(p => (
                         <View key={p} className="flex-row items-start gap-1.5 mt-1">
                           <View className="mt-px"><Info size={14} color={paleta.tinta3} /></View>

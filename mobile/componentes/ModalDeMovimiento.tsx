@@ -150,7 +150,12 @@ export default function ModalDeMovimiento({
         receipt_url: null,
       };
       if (editando) { await updateTransaction(d, editando.id, datos); onGuardado(); }
-      else onGuardado(await createTransaction(d, datos));
+      else {
+        // La hora del aviso del banco, si vino de uno. Si se cambió el día, ya
+        // no es la hora de este movimiento, y no se guarda.
+        const hora = borradorInicial?.hora && form.date === borradorInicial.date ? borradorInicial.hora : null;
+        onGuardado(await createTransaction(d, { ...datos, hora }));
+      }
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al guardar');

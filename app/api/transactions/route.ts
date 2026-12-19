@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
   return conSesion(async db => {
     try {
       const body = await req.json();
-      const { ledger_id, type, scope, amount, category, subcategory, description, date, source, payment_method, card_id } = body;
+      const { ledger_id, type, scope, amount, category, subcategory, description, date, source, payment_method, card_id, hora } = body;
 
       // La descripción no entra: muchos gastos no tienen nada que agregarle al
       // nombre de la categoría, y obligar a escribir algo termina en "Gasto".
@@ -72,6 +72,8 @@ export async function POST(req: NextRequest) {
           : null,
         description: typeof description === 'string' ? description.trim() : '',
         date,
+        // Solo 'HH:MM': lo que no tiene esa forma se descarta, la hora es opcional.
+        hora: typeof hora === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(hora) ? hora : null,
         source: source ?? 'manual',
         payment_method: payment_method ?? null,
         card_id: typeof card_id === 'string' && card_id ? card_id : null,

@@ -120,7 +120,8 @@ export default function ListaDeMovimientos({
                   {tx.subcategory ? <Texto className="text-xs text-tinta-3"> › {tx.subcategory}</Texto> : null}
                 </Texto>
                 <Texto className="text-xs text-tinta-2">·</Texto>
-                <Texto className="text-xs text-tinta-2">{fmt.date(tx.date)}</Texto>
+                {/* La hora, cuando se sabe: hoy solo la traen los avisos del banco. */}
+                <Texto className="text-xs text-tinta-2">{fmt.date(tx.date)}{tx.hora ? `, ${fmt.time(tx.hora)}` : ''}</Texto>
 
                 {/* Solo cuando lo cargó otro: en lo propio sería ruido. */}
                 {tx.author_name && tx.author_id !== miId ? (

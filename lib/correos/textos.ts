@@ -11,13 +11,13 @@ export const NOMBRE_DEL_BANCO: Record<BancoDeCorreo, string> = {
 
 export const CORREO = {
   titulo: 'Correo',
-  subtitulo: 'Los avisos de tus bancos, para confirmar',
+  subtitulo: 'Los avisos de tus bancos: los claros se anotan solos',
   conectarTitulo: 'Conectar Gmail',
-  conectarTexto: 'Cada pocas horas se leen los avisos de tus bancos y quedan acá, esperando que los confirmes.',
+  conectarTexto: 'Cada pocas horas se leen los avisos de tus bancos. Los claros se anotan solos y los dudosos quedan acá, esperando que los confirmes.',
   conectarPuntos: [
     'Popular, Banreservas y Qik se leen con reglas propias: nada sale de la app.',
     'Un aviso de otro banco lo lee la IA de Google, y te lo marca para revisar.',
-    'Nada se anota sin que lo confirmes.',
+    'Se anota solo lo que no deja dudas. Lo que leyó la IA, lo que parece repetido, lo de dólares y la plata entre tus cuentas te espera acá.',
     'Solo lectura: no se envía ni se cambia nada en tu correo.',
   ],
   conectarBoton: 'Conectar con Gmail',
@@ -33,7 +33,7 @@ export const CORREO = {
   anotar: 'Anotar',
   noAnotar: 'No anotar',
   vacioTitulo: 'No hay nada por confirmar',
-  vacioTexto: 'El correo se revisa solo cada pocas horas.',
+  vacioTexto: 'El correo se revisa solo cada pocas horas, y lo claro se anota solo.',
   faltaMigracion: 'Falta actualizar la base de datos (migración 0025) para guardar los avisos.',
   errorDeRevision: 'No se pudo revisar el correo. Probá de nuevo en un rato.',
   pistaRetiro: 'Retiro de efectivo: lo que gastes en efectivo se anota cuando lo gastás.',
@@ -76,8 +76,12 @@ export function pistasDe(c: CorreoPorConfirmar, fechaLegible: (iso: string) => s
   return p;
 }
 
-/** 'Popular ··4321 · 14 mar'. */
-export function metaDe(c: CorreoPorConfirmar, fechaLegible: (iso: string) => string): string {
+/** 'Popular ··4321 · 14 mar, 2:05 p. m.'. La hora va solo si el aviso la tiene. */
+export function metaDe(
+  c: CorreoPorConfirmar,
+  fechaLegible: (iso: string) => string,
+  horaLegible: (hora: string) => string,
+): string {
   const banco = NOMBRE_DEL_BANCO[c.banco] + (c.ultimos4 ? ` ··${c.ultimos4}` : '');
-  return `${banco} · ${fechaLegible(c.fecha)}`;
+  return `${banco} · ${fechaLegible(c.fecha)}${c.hora ? `, ${horaLegible(c.hora)}` : ''}`;
 }
