@@ -13,7 +13,8 @@ export async function GET(req: NextRequest) {
 
   // Detrás de Vercel el origin puede ser una URL interna, y el usuario
   // terminaría en un dominio que no es el suyo.
-  const base = process.env.NEXT_PUBLIC_APP_URL ?? req.nextUrl.origin;
+  // Sin la barra final: con ella, '/login' quedaba '//login'.
+  const base = (process.env.NEXT_PUBLIC_APP_URL ?? req.nextUrl.origin).replace(/\/+$/, '');
   const alLogin = (motivo: string) =>
     NextResponse.redirect(`${base}/login?error=${encodeURIComponent(motivo)}`);
 

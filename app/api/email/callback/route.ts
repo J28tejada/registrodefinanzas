@@ -10,7 +10,8 @@ export async function GET(req: NextRequest) {
   const code = searchParams.get('code');
   const error = searchParams.get('error');
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? req.nextUrl.origin;
+  // Sin la barra final: con ella, '/email' quedaba '//email'.
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? req.nextUrl.origin).replace(/\/+$/, '');
 
   if (error || !code) {
     return NextResponse.redirect(`${appUrl}/email?error=access_denied`);
