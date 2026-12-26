@@ -4,6 +4,34 @@ const nextConfig = {
   // Dejar que Next lo vuelva a empaquetar rompe esa carga; afuera del bundle
   // queda tal cual se probó (lib/extractos/pdf.ts, solo servidor).
   serverExternalPackages: ['unpdf'],
+
+  // Los metadatos de OAuth del conector MCP (docs/conector-mcp.md). Claude los
+  // busca en /.well-known/…, con o sin la ruta del recurso al final.
+  async rewrites() {
+    return [
+      { source: '/.well-known/oauth-protected-resource', destination: '/api/oauth/recurso' },
+      { source: '/.well-known/oauth-protected-resource/:ruta*', destination: '/api/oauth/recurso' },
+      { source: '/.well-known/oauth-authorization-server', destination: '/api/oauth/servidor' },
+      { source: '/.well-known/oauth-authorization-server/:ruta*', destination: '/api/oauth/servidor' },
+    ];
+  },
+
+  // La pantalla de "Permitir" no se puede meter en un iframe: si no, otra
+  // página podría tapar el botón con algo inocente y hacérselo tocar. El
+  // referrer queda en el mismo sitio (no `no-referrer`: con ese, el navegador
+  // manda `Origin: null` en el POST del formulario y la ruta lo rechaza).
+  async headers() {
+    return [
+      {
+        source: '/oauth/:ruta*',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+          { key: 'Referrer-Policy', value: 'same-origin' },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;
