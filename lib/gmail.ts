@@ -3,11 +3,22 @@ import { aTexto } from './correos/leer';
 
 const SCOPES = ['https://www.googleapis.com/auth/gmail.readonly'];
 
+/**
+ * La dirección a la que Google devuelve después de conectar. Tiene que ser
+ * idéntica, letra por letra, a la que está cargada en Google Cloud: con la
+ * variable escrita con barra al final ('https://x.vercel.app/') salía
+ * 'https://x.vercel.app//api/email/callback', y Google contestaba
+ * redirect_uri_mismatch. Por eso se le saca la barra, como en Telegram.
+ */
+export function direccionDeRegreso(): string {
+  return `${(process.env.NEXT_PUBLIC_APP_URL ?? '').replace(/\/+$/, '')}/api/email/callback`;
+}
+
 export function getOAuthClient() {
   return new google.auth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
     process.env.GOOGLE_CLIENT_SECRET,
-    `${process.env.NEXT_PUBLIC_APP_URL}/api/email/callback`,
+    direccionDeRegreso(),
   );
 }
 
