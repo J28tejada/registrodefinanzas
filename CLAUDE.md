@@ -136,6 +136,19 @@ movimientos sin confirmar.
   guardarlo el aviso queda enlazado al movimiento. El origen es `'ai'`, el que
   la importación del estado de cuenta ya reconoce para no duplicar.
 
+## El conector MCP
+
+`/api/mcp` deja que Claude lea y anote movimientos sin pasar por el navegador
+(`docs/conector-mcp.md`). Tiene su propio login de OAuth en `lib/mcp/oauth.ts`,
+cerrado a los correos de `MCP_OWNER_EMAILS` y firmado con `MCP_SECRET`.
+
+- Las herramientas (`lib/mcp/herramientas.ts`) pasan por `lib/db.ts` con la
+  service role y el usuario del token, como el webhook de WhatsApp. Lo que
+  `lib/db` no chequea (las categorías de una cuenta) se chequea en
+  `operaciones.ts`.
+- No hay herramienta de borrar, a propósito. Agregar una es decisión del dueño.
+- Una herramienta nueva va con su prueba en `scripts/pruebas/mcp.prueba.ts`.
+
 ## El widget del iPhone
 
 `mobile/widgets/RegistroRapido.tsx` (con `expo-widgets`) pone en la pantalla de

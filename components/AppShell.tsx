@@ -11,7 +11,7 @@ import Navigation from './Navigation';
  * comparación. De paso evita que monte el cliente de Supabase, que sin las
  * variables de entorno revienta.
  */
-const SIN_NAVEGACION = ['/login', '/auth', '/galeria'];
+const SIN_NAVEGACION = ['/login', '/auth', '/galeria', '/oauth'];
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

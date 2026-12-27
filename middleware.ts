@@ -23,6 +23,17 @@ const SIN_SESION = [
   '/api/chats/cron',
   '/api/cards/cron',
   '/auth/callback',
+  // El conector MCP: Claude llega con su propio token (o sin ninguno, y la
+  // ruta le contesta el 401 con la dirección del login que él entiende). El
+  // middleware, en cambio, contestaría un 401 pelado y Claude no sabría qué
+  // hacer. La pantalla de consentimiento (/oauth/authorize) NO va acá: esa sí
+  // pide la sesión del navegador.
+  '/api/mcp',
+  '/api/oauth/register',
+  '/api/oauth/token',
+  '/api/oauth/recurso',
+  '/api/oauth/servidor',
+  '/.well-known/',
 ];
 
 export async function middleware(request: NextRequest) {
