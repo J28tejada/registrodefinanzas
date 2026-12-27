@@ -17,11 +17,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(`${appUrl}/email?error=access_denied`);
   }
 
+  // Qué paso falló, para el log: sin esto "Error al autenticar" no decía si
+  // faltaba la sesión, si Google no aceptó el código o si no se pudo guardar.
+  let paso = 'sesion';
   try {
     // La cuenta de Gmail queda atada al usuario que inició el flujo.
     const db = await requireDb();
+    paso = 'codigo';
     const tokens = await exchangeCodeForTokens(code);
+    paso = 'cuenta';
     const email = await getUserEmail(tokens.access_token!);
+    paso = 'guardar';
 
     await saveEmailConnection(db, {
       email,
@@ -34,7 +40,8 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.redirect(`${appUrl}/email?connected=1`);
   } catch (err) {
-    console.error('Gmail callback error:', err);
+    // Solo el paso y el mensaje: nunca los tokens.
+    console.error(`[correo] conectar falló en "${paso}":`, err instanceof Error ? err.message : String(err));
     return NextResponse.redirect(`${appUrl}/email?error=auth_failed`);
   }
 }

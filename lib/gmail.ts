@@ -37,12 +37,21 @@ export async function exchangeCodeForTokens(code: string) {
   return tokens;
 }
 
+/**
+ * La dirección de la cuenta que se conectó, sacada del perfil de Gmail.
+ *
+ * Antes se pedía a `oauth2.userinfo`, que exige el permiso de ver el correo
+ * ('email' o 'userinfo.email'). La app solo pide `gmail.readonly`, así que
+ * Google contestaba 401 y conectar terminaba siempre en "Error al autenticar".
+ * El perfil de Gmail viene con el mismo permiso de lectura: no hay que pedir
+ * nada más.
+ */
 export async function getUserEmail(accessToken: string): Promise<string> {
   const client = getOAuthClient();
   client.setCredentials({ access_token: accessToken });
-  const oauth2 = google.oauth2({ version: 'v2', auth: client });
-  const { data } = await oauth2.userinfo.get();
-  return data.email ?? '';
+  const gmail = google.gmail({ version: 'v1', auth: client });
+  const { data } = await gmail.users.getProfile({ userId: 'me' });
+  return data.emailAddress ?? '';
 }
 
 /** Un correo tal como lo necesita el lector: remitente, asunto, cuerpo en texto y cuándo llegó. */
