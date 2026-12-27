@@ -14,7 +14,7 @@ export function aBase64Url(bytes: Uint8Array): string {
   return btoa(binario).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export function deBase64Url(texto: string): Uint8Array | null {
+export function deBase64Url(texto: string): Uint8Array<ArrayBuffer> | null {
   if (!/^[A-Za-z0-9_-]*$/.test(texto)) return null;
   const normal = texto.replace(/-/g, '+').replace(/_/g, '/');
   try {
