@@ -14,7 +14,12 @@ export const maxDuration = 60;
  * de Google, que vive solo en el servidor.
  */
 async function revisar() {
-  return conSesion(async db => NextResponse.json(await revisarCorreo(db)));
+  return conSesion(async db => {
+    // La lista de lo que entró es para el aviso push del cron; la pantalla la
+    // lee de la base, así que acá vuelven solo los números, como siempre.
+    const { avisos: _avisos, ...numeros } = await revisarCorreo(db);
+    return NextResponse.json(numeros);
+  });
 }
 
 export const POST = revisar;

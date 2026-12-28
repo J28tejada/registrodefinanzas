@@ -8,6 +8,7 @@ import { CURRENCIES } from '@/lib/types';
 import { makeFormatters, zonasHorarias } from '@/lib/format';
 import { createClient } from '@/lib/supabase/browser';
 import CategoriesPanel from '@/components/CategoriesPanel';
+import NotificationsPanel from '@/components/NotificationsPanel';
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -187,6 +188,8 @@ export default function SettingsPage() {
           {hayCambios ? 'Guardar cambios' : 'Sin cambios'}
         </button>
       </div>
+
+      <NotificationsPanel />
 
       <CategoriesPanel />
 

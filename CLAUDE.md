@@ -136,6 +136,27 @@ movimientos sin confirmar.
   guardarlo el aviso queda enlazado al movimiento. El origen es `'ai'`, el que
   la importación del estado de cuenta ya reconoce para no duplicar.
 
+## Las notificaciones push
+
+Web Push con VAPID (`web-push`, solo servidor, en `lib/push/enviar.ts`). Las
+claves son `NEXT_PUBLIC_VAPID_PUBLIC_KEY` y `VAPID_PRIVATE_KEY` en Vercel
+(opcional `VAPID_SUBJECT`); si se cambian, todas las suscripciones dejan de
+servir. Detalle y pasos en `docs/notificaciones.md`.
+
+- En el iPhone llegan solo a la web agregada a la pantalla de inicio (iOS
+  16.4+), y el permiso se pide desde un toque. `public/sw.js` las muestra y
+  abre la app; no hace cache. Cada push tiene que terminar en una notificación
+  visible: si no, Safari le quita el permiso a la app.
+- Suscripciones, horas y candado en la 0029. Las horas (`push_ajustes`) las
+  edita también el teléfono, directo; activar es solo de la web, porque la
+  app compilada no tiene Web Push (para eso harían falta las de Expo).
+- Dos disparos: el cron del correo avisa cuando la revisión trae algo, y
+  `.github/workflows/recordatorios.yml` llama cada hora a
+  `/api/push/cron/recordatorios`, que manda a quien le toque en SU zona. El
+  candado `push_enviados` (por día y hora local) evita el doble.
+- Los textos son `lib/notificaciones.ts`, con su prueba. Llevan montos y
+  comercios: nunca a un log.
+
 ## El conector MCP
 
 `/api/mcp` deja que Claude lea y anote movimientos sin pasar por el navegador

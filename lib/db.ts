@@ -58,6 +58,9 @@ import {
 import type { MovimientoDeCorreo } from './correos/leer';
 import { posibleRepetido, type CorreoGuardado, type CorreoPorConfirmar } from './correos/sugerir';
 import type { CambioDeCorreo } from './correos-campos';
+import {
+  AJUSTES_DE_PUSH_POR_DEFECTO, type AjustesDePush, type SuscripcionDePush,
+} from './notificaciones-campos';
 
 /**
  * Contexto de datos de una petición: cliente de Supabase + dueño de los datos.
@@ -3108,4 +3111,115 @@ export async function actualizarPreciosDeLista(
   }
 
   return { ok: true, actualizados };
+}
+
+// ─── Notificaciones push ──────────────────────────────────────────────────────
+//
+// Sin la migración 0029 no hay tablas: las horas valen las de por defecto y no
+// hay suscripciones, en vez de romper la pantalla de configuración.
+
+function filaAAjustesDePush(f: Record<string, unknown> | null): AjustesDePush {
+  if (!f) return { ...AJUSTES_DE_PUSH_POR_DEFECTO, horas: [...AJUSTES_DE_PUSH_POR_DEFECTO.horas] };
+  return {
+    horas: Array.isArray(f.horas) ? (f.horas as unknown[]).map(Number).sort((a, b) => a - b) : [...AJUSTES_DE_PUSH_POR_DEFECTO.horas],
+    correo: f.correo !== false,
+  };
+}
+
+export async function getAjustesDePush(db: Db): Promise<AjustesDePush> {
+  const { data, error } = await db.supabase
+    .from('push_ajustes').select('horas, correo').eq('user_id', db.userId).maybeSingle();
+  if (error) {
+    if (faltaLaTabla(error, 'push_ajustes')) return filaAAjustesDePush(null);
+    fallar('No se pudieron leer los ajustes de las notificaciones', error);
+  }
+  return filaAAjustesDePush(data as Record<string, unknown> | null);
+}
+
+/** Las horas ya vienen revisadas por `leerAjustesDePush`. */
+export async function guardarAjustesDePush(db: Db, cambios: Partial<AjustesDePush>): Promise<AjustesDePush> {
+  const nuevo = { ...(await getAjustesDePush(db)), ...cambios };
+  const { error } = await db.supabase.from('push_ajustes').upsert(
+    { user_id: db.userId, horas: nuevo.horas, correo: nuevo.correo, updated_at: new Date().toISOString() },
+    { onConflict: 'user_id' },
+  );
+  if (error) {
+    if (faltaLaTabla(error, 'push_ajustes')) throw new Error(FALTA_MIGRACION_PUSH);
+    fallar('No se pudieron guardar los ajustes de las notificaciones', error);
+  }
+  return nuevo;
+}
+
+export const FALTA_MIGRACION_PUSH =
+  'Falta actualizar la base de datos (migración 0029) para guardar las notificaciones.';
+
+/** Guarda la suscripción de este aparato. Si ya estaba, renueva sus claves. */
+export async function guardarSuscripcionDePush(db: Db, s: SuscripcionDePush): Promise<void> {
+  const { error } = await db.supabase.from('push_suscripciones').upsert(
+    { user_id: db.userId, endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth, dispositivo: s.dispositivo },
+    { onConflict: 'user_id,endpoint' },
+  );
+  if (error) {
+    if (faltaLaTabla(error, 'push_suscripciones')) throw new Error(FALTA_MIGRACION_PUSH);
+    fallar('No se pudo guardar la suscripción', error);
+  }
+}
+
+export async function borrarSuscripcionDePush(db: Db, endpoint: string): Promise<void> {
+  const { error } = await db.supabase
+    .from('push_suscripciones').delete().eq('user_id', db.userId).eq('endpoint', endpoint);
+  if (error && !faltaLaTabla(error, 'push_suscripciones')) fallar('No se pudo borrar la suscripción', error);
+}
+
+export interface SuscripcionGuardada extends SuscripcionDePush {
+  id: string;
+}
+
+export async function getSuscripcionesDePush(db: Db): Promise<SuscripcionGuardada[]> {
+  const { data, error } = await db.supabase
+    .from('push_suscripciones').select('id, endpoint, p256dh, auth, dispositivo').eq('user_id', db.userId);
+  if (error) {
+    if (faltaLaTabla(error, 'push_suscripciones')) return [];
+    fallar('No se pudieron leer las suscripciones', error);
+  }
+  return (data ?? []) as SuscripcionGuardada[];
+}
+
+export async function contarSuscripcionesDePush(db: Db): Promise<number> {
+  const { count, error } = await db.supabase
+    .from('push_suscripciones').select('id', { count: 'exact', head: true }).eq('user_id', db.userId);
+  if (error) {
+    if (faltaLaTabla(error, 'push_suscripciones')) return 0;
+    fallar('No se pudieron contar las suscripciones', error);
+  }
+  return count ?? 0;
+}
+
+/** Una que el servicio de push dio por muerta (el permiso se quitó, la app se borró). */
+export async function borrarSuscripcionPorId(db: Db, id: string): Promise<void> {
+  await db.supabase.from('push_suscripciones').delete().eq('user_id', db.userId).eq('id', id);
+}
+
+export async function marcarEnvioDePush(db: Db, id: string): Promise<void> {
+  await db.supabase.from('push_suscripciones')
+    .update({ ultimo_envio: new Date().toISOString() }).eq('user_id', db.userId).eq('id', id);
+}
+
+/**
+ * Reserva un envío. Devuelve false si ya estaba reservado. SOLO SERVIDOR: la
+ * tabla no la ve nadie con sesión.
+ *
+ * El candado es la clave primaria y no una consulta previa: entre mirar y
+ * escribir puede meterse otra corrida del cron.
+ */
+export async function reservarEnvioDePush(db: Db, clave: string): Promise<boolean> {
+  const { data, error } = await db.supabase.from('push_enviados')
+    .upsert({ user_id: db.userId, clave }, { onConflict: 'user_id,clave', ignoreDuplicates: true })
+    .select('clave');
+  if (error) fallar('No se pudo reservar el envío', error);
+  return (data ?? []).length > 0;
+}
+
+export async function liberarEnvioDePush(db: Db, clave: string): Promise<void> {
+  await db.supabase.from('push_enviados').delete().eq('user_id', db.userId).eq('clave', clave);
 }
