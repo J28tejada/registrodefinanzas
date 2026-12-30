@@ -32,13 +32,14 @@ import { POR_ASIGNAR } from '../por-asignar';
 import type { Transaction } from '../types';
 import { borradorDelCorreo, posibleRepetido, seAnotaSolo, type CorreoGuardado } from './sugerir';
 
-/** Anota los avisos claros de los recién guardados y devuelve cuántos anotó. */
-export async function anotarSolos(db: Db, nuevos: CorreoGuardado[]): Promise<number> {
+/** Anota los avisos claros de los recién guardados y devuelve los ids de los que anotó. */
+export async function anotarSolos(db: Db, nuevos: CorreoGuardado[]): Promise<Set<string>> {
+  const hechos = new Set<string>();
   const claros = nuevos.filter(seAnotaSolo);
-  if (claros.length === 0) return 0;
+  if (claros.length === 0) return hechos;
 
   const cuenta = await cuentaDelCorreo(db);
-  if (!cuenta) return 0;
+  if (!cuenta) return hechos;
 
   const fechas = claros.map(c => c.fecha).sort();
   const [categorias, aprendido, cards, yaAnotados] = await Promise.all([
@@ -53,7 +54,6 @@ export async function anotarSolos(db: Db, nuevos: CorreoGuardado[]): Promise<num
   // misma tanda se ve como repetido y queda esperando.
   const anotados: Pick<Transaction, 'type' | 'amount' | 'date' | 'description'>[] = [...yaAnotados];
 
-  let cuantos = 0;
   for (const c of claros) {
     if (posibleRepetido(c, anotados)) continue;
     try {
@@ -79,10 +79,10 @@ export async function anotarSolos(db: Db, nuevos: CorreoGuardado[]): Promise<num
         continue;
       }
       anotados.push(tx);
-      cuantos++;
+      hechos.add(c.id);
     } catch {
       // Uno que falla queda esperando en la pantalla del correo; los demás siguen.
     }
   }
-  return cuantos;
+  return hechos;
 }

@@ -22,6 +22,7 @@ const SIN_SESION = [
   '/api/telegram/webhook',
   '/api/chats/cron',
   '/api/cards/cron',
+  '/api/push/cron',
   '/auth/callback',
   // El conector MCP: Claude llega con su propio token (o sin ninguno, y la
   // ruta le contesta el 401 con la dirección del login que él entiende). El
@@ -108,7 +109,9 @@ export const config = {
   // pide el sistema operativo al agregar la app a la pantalla de inicio, sin
   // sesión y sin seguir redirecciones. Si el middleware los manda al login, el
   // teléfono se queda sin ícono y sin nombre, y no da ningún error visible.
+  // `sw.js` (el service worker de las notificaciones) igual: el navegador lo
+  // baja solo, y un redirect al login hace fallar el registro sin avisar.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|icon|icons|apple-icon|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|icon|icons|apple-icon|manifest.webmanifest|sw\\.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 };

@@ -20,6 +20,7 @@ import {
   aplanar, bancoDe, esPublicidad, horaDelCorreo, leerCorreo, leerMonto, MAX_DESCRIPCION, type MovimientoDeCorreo,
 } from './leer';
 import { anotarSolos } from './anotar';
+import type { AvisoNuevoDelCorreo } from '../notificaciones';
 
 export interface ResultadoDeRevision {
   /** Correos nuevos que se miraron. */
@@ -30,6 +31,11 @@ export interface ResultadoDeRevision {
   anotados: number;
   /** Avisos de un banco que no se pudieron leer, ni con la IA. */
   sinEntender: number;
+  /**
+   * Lo que entró en esta revisión, para el aviso push de después. Solo lo
+   * mira el servidor: la pantalla lee la lista de la base.
+   */
+  avisos: AvisoNuevoDelCorreo[];
   reconectar?: true;
 }
 
@@ -45,7 +51,7 @@ const MAX_IA = 8;
 
 export async function revisarCorreo(db: Db): Promise<ResultadoDeRevision> {
   const conexion = await getEmailConnection(db);
-  if (!conexion) return { revisados: 0, nuevos: 0, anotados: 0, sinEntender: 0 };
+  if (!conexion) return { revisados: 0, nuevos: 0, anotados: 0, sinEntender: 0, avisos: [] };
   const ultimo = await ultimoEscaneo(db);
 
   let correos: CorreoDeGmail[];
@@ -57,7 +63,7 @@ export async function revisarCorreo(db: Db): Promise<ResultadoDeRevision> {
   } catch (err) {
     if (err instanceof PermisoVencido) {
       await marcarEscaneoDelCorreo(db, { necesita_reconectar: true });
-      return { revisados: 0, nuevos: 0, anotados: 0, sinEntender: 0, reconectar: true };
+      return { revisados: 0, nuevos: 0, anotados: 0, sinEntender: 0, avisos: [], reconectar: true };
     }
     throw err;
   }
@@ -83,11 +89,15 @@ export async function revisarCorreo(db: Db): Promise<ResultadoDeRevision> {
   const guardados = await guardarCorreosLeidos(db, leidos);
   // Si anotar falla entero (la base no responde), los avisos ya quedaron
   // guardados y esperan en la pantalla: la revisión no se pierde por eso.
-  const anotados = await anotarSolos(db, guardados).catch(() => 0);
+  const hechos = await anotarSolos(db, guardados).catch(() => new Set<string>());
+  const anotados = hechos.size;
   const nuevos = guardados.length - anotados;
+  const avisos = guardados.map(g => ({
+    tipo: g.tipo, centavos: g.centavos, moneda: g.moneda, comercio: g.comercio, anotado: hechos.has(g.id),
+  }));
   await marcarEscaneoDelCorreo(db, { ultimo_escaneo: new Date().toISOString(), necesita_reconectar: false });
   console.log(`[correo] revisados ${correos.length}, anotados solos ${anotados}, por confirmar ${nuevos}, con IA ${conIa}, sin entender ${sinEntender}`);
-  return { revisados: correos.length, nuevos, anotados, sinEntender };
+  return { revisados: correos.length, nuevos, anotados, sinEntender, avisos };
 }
 
 async function ultimoEscaneo(db: Db): Promise<string | null> {

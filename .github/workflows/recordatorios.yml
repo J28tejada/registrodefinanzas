@@ -1,0 +1,32 @@
+# Le pide a la app, una vez por hora, que mande los recordatorios de anotar a
+# quien le toque a esa hora (cada persona elige las suyas en Configuración).
+#
+# Vive acá y no en vercel.json por lo mismo que correo.yml: el plan gratis de
+# Vercel solo deja una tarea programada por día. Usa el mismo secreto
+# CRON_SECRET. GitHub puede atrasar una corrida unos minutos (más en horas de
+# mucho uso); la app tiene un candado por hora, así que nunca sale doble.
+name: Recordatorios de anotar
+
+on:
+  schedule:
+    # A los :03 y no a la hora en punto: a las :00 GitHub tiene la fila más
+    # larga y es cuando más atrasa o saltea.
+    - cron: '3 * * * *'
+  workflow_dispatch:
+
+jobs:
+  recordar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Pedirle a la app que recuerde
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::warning::Falta el secreto CRON_SECRET: los recordatorios no corren."
+            exit 0
+          fi
+          curl -fsS --max-time 60 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            https://registrodefinanzas.vercel.app/api/push/cron/recordatorios

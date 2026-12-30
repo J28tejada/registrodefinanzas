@@ -8,6 +8,7 @@ import Texto from '../componentes/Texto';
 import Pantalla from '../componentes/Pantalla';
 import Selector from '../componentes/Selector';
 import PanelDeCategorias from '../componentes/PanelDeCategorias';
+import PanelDeNotificaciones from '../componentes/PanelDeNotificaciones';
 import { useAjustes } from '../componentes/ContextoDeAjustes';
 import { useSesion } from '../componentes/ContextoDeSesion';
 import { supabase } from '../lib/supabase';
@@ -199,6 +200,8 @@ export default function Configuracion() {
           </Texto>
         </Pressable>
       </View>
+
+      <PanelDeNotificaciones />
 
       <PanelDeCategorias />
 
