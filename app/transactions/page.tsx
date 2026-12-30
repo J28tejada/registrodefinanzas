@@ -2,11 +2,16 @@
 
 import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Plus, Search, Filter, X, Loader2 } from 'lucide-react';
+import { Plus, Search, CalendarDays, X, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import TransactionList from '@/components/TransactionList';
 import AddTransactionModal from '@/components/AddTransactionModal';
 import { useLedger } from '@/components/LedgerContext';
+import { useFormatters } from '@/components/SettingsContext';
 import { Transaction, TransactionType } from '@/lib/types';
+import {
+  ORDENES, OrdenDeMovimientos, Periodo, fechasDelPeriodo, inicioDeMes, moverMes,
+  ordenValido, ordenarMovimientos, periodoInicial, textoDelRango,
+} from '@/lib/movimientos-filtros';
 
 const TYPE_TABS: { value: TransactionType | ''; label: string }[] = [
   { value: '', label: 'Todos' },
@@ -29,6 +34,8 @@ export default function TransactionsPage() {
 function TransactionsInner() {
   const { currentLedger, refreshLedgers, transactionVersion } = useLedger();
   const searchParams = useSearchParams();
+  const fmt = useFormatters();
+  const mesDeHoy = inicioDeMes(fmt.today());
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,8 +47,10 @@ function TransactionsInner() {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<TransactionType | ''>('');
   const [categoryFilter, setCategoryFilter] = useState('');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  // Siempre hay un periodo: por defecto el mes actual. Ver todo lo que hubo
+  // desde siempre es posible (rango sin fechas), pero hay que pedirlo.
+  const [periodo, setPeriodo] = useState<Periodo>({ modo: 'mes', mes: mesDeHoy });
+  const [orden, setOrden] = useState<OrdenDeMovimientos>('recientes');
   const [showFilters, setShowFilters] = useState(false);
   const [paramsLoaded, setParamsLoaded] = useState(false);
 
@@ -49,16 +58,20 @@ function TransactionsInner() {
   useEffect(() => {
     const cat = searchParams.get('category') ?? '';
     const type = searchParams.get('type') ?? '';
-    const start = searchParams.get('startDate') ?? '';
-    const end = searchParams.get('endDate') ?? '';
+    const inicial = periodoInicial(
+      searchParams.get('startDate'), searchParams.get('endDate'), fmt.today(), cat,
+    );
 
     if (cat) setCategoryFilter(cat);
     if (type === 'income' || type === 'expense') setTypeFilter(type);
-    if (start) { setStartDate(start); setShowFilters(true); }
-    if (end) { setEndDate(end); setShowFilters(true); }
+    setPeriodo(inicial);
+    if (inicial.modo === 'rango' && (inicial.desde || inicial.hasta)) setShowFilters(true);
+    setOrden(ordenValido(searchParams.get('orden')));
     setParamsLoaded(true);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const { desde: startDate, hasta: endDate } = fechasDelPeriodo(periodo);
 
   const load = useCallback(async () => {
     if (!paramsLoaded) return;
@@ -104,8 +117,25 @@ function TransactionsInner() {
 
   const handleSave = () => { load(); refreshLedgers(); };
 
-  const clearDates = () => { setStartDate(''); setEndDate(''); };
-  const hasDateFilter = startDate || endDate;
+  // Tocar una fecha pasa a rango a medida, arrancando de lo que se estaba viendo.
+  const cambiarDesde = (v: string) => setPeriodo({ modo: 'rango', desde: v, hasta: endDate });
+  const cambiarHasta = (v: string) => setPeriodo({ modo: 'rango', desde: startDate, hasta: v });
+  const volverAlMes = () => {
+    setPeriodo({ modo: 'mes', mes: startDate ? inicioDeMes(startDate) : mesDeHoy });
+    setShowFilters(false);
+  };
+  const esMesActual = periodo.modo === 'mes' && periodo.mes === mesDeHoy;
+  const moverPeriodo = (pasos: number) => {
+    if (periodo.modo !== 'mes') return;
+    const siguiente = moverMes(periodo.mes, pasos);
+    // No hay movimientos del futuro que mirar: el mes actual es el tope.
+    if (siguiente > mesDeHoy) return;
+    setPeriodo({ modo: 'mes', mes: siguiente });
+  };
+
+  // El orden se hace acá y no en la base: es la misma lista del periodo,
+  // solo dada vuelta, y cambiarlo no tiene por qué volver a pedirla.
+  const visibles = ordenarMovimientos(transactions, orden);
 
   return (
     <div className="max-w-4xl mx-auto space-y-5 pt-14 md:pt-0">
@@ -121,13 +151,13 @@ function TransactionsInner() {
           <button
             onClick={() => setShowFilters(v => !v)}
             className={`p-2 rounded-lg border transition-colors ${
-              showFilters || hasDateFilter
+              showFilters || periodo.modo === 'rango'
                 ? 'bg-hundido border-linea-fuerte text-tinta'
                 : 'border-linea-fuerte text-tinta-2 hover:text-tinta hover:bg-hundido'
             }`}
-            title="Filtrar por fecha"
+            title="Elegir fechas"
           >
-            <Filter className="w-4 h-4" />
+            <CalendarDays className="w-4 h-4" />
           </button>
           <button
             onClick={() => { setEditing(null); setModalOpen(true); }}
@@ -146,23 +176,81 @@ function TransactionsInner() {
         </div>
       )}
 
-      {/* Type filter tabs + search */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-        <div className="flex gap-0.5 bg-hundido rounded-lg p-0.5">
-          {TYPE_TABS.map(({ value, label }) => (
+      {/* El periodo, siempre a la vista: se sabe de qué fechas es la lista sin
+          abrir nada. Un mes se recorre con las flechas, como en el tablero. */}
+      <div className="flex items-center gap-1 min-h-7">
+        {periodo.modo === 'mes' ? (
+          <>
             <button
-              key={value}
-              onClick={() => setTypeFilter(value)}
-              className={`flex-1 sm:flex-none px-3 sm:px-4 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors ${
-                typeFilter === value ? 'bg-elevado text-tinta' : 'text-tinta-2 hover:text-tinta'
-              }`}
+              onClick={() => moverPeriodo(-1)}
+              className="p-0.5 text-tinta-2 hover:text-tinta rounded transition-colors"
+              title="Mes anterior"
             >
-              {label}
+              <ChevronLeft className="w-4 h-4" />
             </button>
-          ))}
+            <span className="text-sm text-tinta min-w-[130px] text-center">{fmt.monthLabel(periodo.mes)}</span>
+            <button
+              onClick={() => moverPeriodo(1)}
+              disabled={esMesActual}
+              className="p-0.5 text-tinta-2 hover:text-tinta disabled:opacity-30 disabled:cursor-not-allowed rounded transition-colors"
+              title="Mes siguiente"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            {!esMesActual && (
+              <button
+                onClick={() => setPeriodo({ modo: 'mes', mes: mesDeHoy })}
+                className="text-xs font-medium text-tinta hover:text-tinta-2 ml-1 transition-colors"
+              >
+                Hoy
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="text-sm text-tinta">{textoDelRango(startDate, endDate, fmt.date)}</span>
+            <button
+              onClick={volverAlMes}
+              className="text-xs font-medium text-tinta-2 hover:text-tinta ml-2 transition-colors"
+            >
+              Ver por mes
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Tipo, orden y buscador */}
+      <div className="space-y-2">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="flex gap-0.5 bg-hundido rounded-lg p-0.5">
+            {TYPE_TABS.map(({ value, label }) => (
+              <button
+                key={value}
+                onClick={() => setTypeFilter(value)}
+                className={`flex-1 sm:flex-none px-3 sm:px-4 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors ${
+                  typeFilter === value ? 'bg-elevado text-tinta' : 'text-tinta-2 hover:text-tinta'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-0.5 bg-hundido rounded-lg p-0.5">
+            {ORDENES.map(({ value, label }) => (
+              <button
+                key={value}
+                onClick={() => setOrden(value)}
+                className={`flex-1 sm:flex-none px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors ${
+                  orden === value ? 'bg-elevado text-tinta' : 'text-tinta-2 hover:text-tinta'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="relative flex-1">
+        <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-tinta-2" />
           <input
             type="text"
@@ -179,40 +267,23 @@ function TransactionsInner() {
         </div>
       </div>
 
-      {/* Active filters (category + date range) */}
-      {(categoryFilter || hasDateFilter) && (
+      {/* La categoría, cuando se llegó desde el tablero. Las fechas ya se leen
+          arriba, en el periodo. */}
+      {categoryFilter && (
         <div className="flex flex-wrap gap-2">
-          {categoryFilter && (
-            <span className="flex items-center gap-1.5 px-3 py-1 bg-hundido border border-linea-fuerte text-tinta rounded-full text-xs">
-              Categoría: {categoryFilter}
-              <button onClick={() => setCategoryFilter('')} className="hover:text-tinta transition-colors">
-                <X className="w-3 h-3" />
-              </button>
-            </span>
-          )}
-          {startDate && (
-            <span className="flex items-center gap-1.5 px-3 py-1 bg-hundido border border-linea-fuerte text-tinta rounded-full text-xs">
-              Desde: {startDate}
-              <button onClick={() => setStartDate('')} className="hover:text-tinta transition-colors">
-                <X className="w-3 h-3" />
-              </button>
-            </span>
-          )}
-          {endDate && (
-            <span className="flex items-center gap-1.5 px-3 py-1 bg-hundido border border-linea-fuerte text-tinta rounded-full text-xs">
-              Hasta: {endDate}
-              <button onClick={() => setEndDate('')} className="hover:text-tinta transition-colors">
-                <X className="w-3 h-3" />
-              </button>
-            </span>
-          )}
+          <span className="flex items-center gap-1.5 px-3 py-1 bg-hundido border border-linea-fuerte text-tinta rounded-full text-xs">
+            Categoría: {categoryFilter}
+            <button onClick={() => setCategoryFilter('')} className="hover:text-tinta transition-colors">
+              <X className="w-3 h-3" />
+            </button>
+          </span>
         </div>
       )}
 
-      {/* Date range filter (collapsible) */}
+      {/* Fechas a medida (se abre con el calendario de arriba) */}
       {showFilters && (
         <div className="bg-panel border border-t-borde-luz border-linea rounded-2xl p-4 space-y-3">
-          <p className="text-xs text-tinta-2 font-medium">Rango de fechas</p>
+          <p className="text-xs text-tinta-2 font-medium">Elegir fechas</p>
           <div className="grid grid-cols-2 gap-3">
             {/* min-w-0: sin esto el item de la grilla mide su contenido mínimo,
                 que en iOS es el ancho intrínseco del campo de fecha. */}
@@ -221,7 +292,7 @@ function TransactionsInner() {
               <input
                 type="date"
                 value={startDate}
-                onChange={e => setStartDate(e.target.value)}
+                onChange={e => cambiarDesde(e.target.value)}
                 className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2 text-sm text-tinta focus:outline-none focus:border-tinta-3"
               />
             </div>
@@ -230,21 +301,21 @@ function TransactionsInner() {
               <input
                 type="date"
                 value={endDate}
-                onChange={e => setEndDate(e.target.value)}
+                onChange={e => cambiarHasta(e.target.value)}
                 className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2 text-sm text-tinta focus:outline-none focus:border-tinta-3"
               />
             </div>
           </div>
-          {hasDateFilter && (
-            <button onClick={clearDates} className="text-xs text-tinta-2 hover:text-peligro flex items-center gap-1 transition-colors">
-              <X className="w-3.5 h-3.5" /> Limpiar fechas
+          {periodo.modo === 'rango' && (
+            <button onClick={volverAlMes} className="text-xs text-tinta-2 hover:text-tinta flex items-center gap-1 transition-colors">
+              <X className="w-3.5 h-3.5" /> Volver al mes
             </button>
           )}
         </div>
       )}
 
       <TransactionList
-        transactions={transactions}
+        transactions={visibles}
         loading={loading}
         onEdit={tx => { setEditing(tx); setModalOpen(true); }}
         onDelete={handleDelete}

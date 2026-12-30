@@ -21,6 +21,7 @@ import {
 import { limitesDelMes } from '@compartido/format';
 import { avisosDeTarjetas, AvisoDeTarjeta } from '@compartido/tarjetas';
 import { POR_ASIGNAR, ResumenPorAsignar, resumirPorAsignar } from '@compartido/por-asignar';
+import { ORDENES, OrdenDeMovimientos, filtrarYOrdenar } from '@compartido/movimientos-filtros';
 import { BudgetProgress, LEDGER_COLOR_MAP, Summary, Transaction } from '@compartido/types';
 import { useColores } from '../lib/colores';
 
@@ -63,6 +64,7 @@ export default function Tablero() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<'all' | 'income' | 'expense'>('all');
+  const [orden, setOrden] = useState<OrdenDeMovimientos>('recientes');
 
   const cargar = useCallback(async () => {
     if (!usuario) return;
@@ -79,7 +81,10 @@ export default function Tablero() {
         getBudgetProgress(d, inicioDelMes, finDelMes, currentLedger?.id),
       ]);
       setSummary(resumen);
-      setRecientes(movimientos.slice(0, 10));
+      // El mes entero, no solo los últimos diez: filtrar o pedir "mayor
+      // monto" sobre diez sueltos mostraba los más grandes de esos diez, no
+      // los del mes.
+      setRecientes(movimientos);
       setPresupuestos(topes);
     } catch (err) {
       // El motivo real: un "no se pudieron cargar los datos" no dice qué arreglar.
@@ -141,7 +146,11 @@ export default function Tablero() {
   };
 
   const colorDeCuenta = currentLedger ? LEDGER_COLOR_MAP[currentLedger.color] : null;
-  const visibles = filtro === 'all' ? recientes : recientes.filter(t => t.type === filtro);
+  const visibles = filtrarYOrdenar(recientes, filtro, orden).slice(0, 10);
+  // "Ver todos" lleva a Movimientos con el mismo mes, tipo y orden que se ven acá.
+  const paramsDeTodos = new URLSearchParams({ startDate: inicioDelMes, endDate: finDelMes });
+  if (filtro !== 'all') paramsDeTodos.set('type', filtro);
+  if (orden !== 'recientes') paramsDeTodos.set('orden', orden);
 
   return (
     <Pantalla className="gap-8">
@@ -263,15 +272,33 @@ export default function Tablero() {
       ) : null}
 
       <View>
-        <View className="flex-row items-center justify-between gap-2 mb-3">
+        <View className="flex-row items-center justify-between gap-2 mb-2">
           <Texto className="text-base font-semibold text-tinta">Movimientos del mes</Texto>
+          <Link href={`/transactions?${paramsDeTodos}` as never} asChild>
+            <Pressable><Texto className="text-sm text-tinta-2">Ver todos</Texto></Pressable>
+          </Link>
+        </View>
+        {/* En la web el tipo y el orden van uno al lado del otro a partir de
+            `sm:`, que en un teléfono no aplica: van apilados. */}
+        <View className="gap-2 mb-3">
           <View className="flex-row gap-0.5 bg-hundido rounded-lg p-0.5">
             {([['all', 'Todos'], ['income', 'Ingresos'], ['expense', 'Gastos']] as const).map(([valor, etiqueta]) => {
               const activo = filtro === valor;
               return (
                 <Pressable key={valor} onPress={() => setFiltro(valor)}
-                  className={`px-3 py-1 rounded-md ${activo ? 'bg-elevado' : ''}`}>
+                  className={`flex-1 px-3 py-1 rounded-md items-center ${activo ? 'bg-elevado' : ''}`}>
                   <Texto className={`text-xs font-medium ${activo ? 'text-tinta' : 'text-tinta-2'}`}>{etiqueta}</Texto>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View className="flex-row gap-0.5 bg-hundido rounded-lg p-0.5">
+            {ORDENES.map(({ value, label }) => {
+              const activo = orden === value;
+              return (
+                <Pressable key={value} onPress={() => setOrden(value)}
+                  className={`flex-1 px-3 py-1 rounded-md items-center ${activo ? 'bg-elevado' : ''}`}>
+                  <Texto className={`text-xs font-medium ${activo ? 'text-tinta' : 'text-tinta-2'}`}>{label}</Texto>
                 </Pressable>
               );
             })}

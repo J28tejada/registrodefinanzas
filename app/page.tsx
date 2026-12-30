@@ -16,6 +16,7 @@ import { BudgetProgress, Summary, Transaction, LEDGER_COLOR_MAP } from '@/lib/ty
 import { limitesDelMes } from '@/lib/format';
 import { AvisoDeTarjeta } from '@/lib/tarjetas';
 import { POR_ASIGNAR, ResumenPorAsignar, resumirPorAsignar } from '@/lib/por-asignar';
+import { ORDENES, OrdenDeMovimientos, filtrarYOrdenar } from '@/lib/movimientos-filtros';
 
 export default function DashboardPage() {
   const { currentLedger, refreshLedgers, transactionVersion } = useLedger();
@@ -56,6 +57,7 @@ export default function DashboardPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
+  const [orden, setOrden] = useState<OrdenDeMovimientos>('recientes');
   const [avisos, setAvisos] = useState<AvisoDeTarjeta[]>([]);
   const [porAsignar, setPorAsignar] = useState<ResumenPorAsignar | null>(null);
 
@@ -79,7 +81,10 @@ export default function DashboardPage() {
         setError(sumData.error ?? 'No se pudieron cargar los datos.');
       } else {
         setSummary(sumData);
-        setRecent(Array.isArray(txData) ? txData.slice(0, 10) : []);
+        // El mes entero, no solo los últimos diez: filtrar o pedir "mayor
+        // monto" sobre diez sueltos mostraba los más grandes de esos diez, no
+        // los del mes.
+        setRecent(Array.isArray(txData) ? txData : []);
         setBudgets(budRes.ok && Array.isArray(budData.budgets) ? budData.budgets : []);
       }
     } catch (err) {
@@ -135,6 +140,13 @@ export default function DashboardPage() {
   };
 
   const ledgerColor = currentLedger ? LEDGER_COLOR_MAP[currentLedger.color] : null;
+
+  const visibles = filtrarYOrdenar(recent, typeFilter, orden).slice(0, 10);
+  // "Ver todos" lleva a Movimientos con el mismo mes, tipo y orden que se ven acá.
+  const paramsDeTodos = new URLSearchParams({ startDate: monthStart, endDate: monthEnd });
+  if (typeFilter !== 'all') paramsDeTodos.set('type', typeFilter);
+  if (orden !== 'recientes') paramsDeTodos.set('orden', orden);
+  if (currentLedger) paramsDeTodos.set('ledger_id', currentLedger.id);
 
   return (
     <div className="max-w-4xl mx-auto space-y-8 pt-14 md:pt-0">
@@ -284,15 +296,33 @@ export default function DashboardPage() {
 
       {/* Recent transactions */}
       <div>
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+        <div className="flex items-center justify-between gap-2 mb-2">
           <h3 className="text-base font-semibold text-tinta">Movimientos del mes</h3>
-          <div className="flex gap-0.5 bg-hundido rounded-lg p-0.5 self-start sm:self-auto">
+          <Link href={`/transactions?${paramsDeTodos}`} className="text-sm text-tinta-2 hover:text-tinta transition-colors">
+            Ver todos
+          </Link>
+        </div>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+          <div className="flex gap-0.5 bg-hundido rounded-lg p-0.5">
             {([['all', 'Todos'], ['income', 'Ingresos'], ['expense', 'Gastos']] as const).map(([val, label]) => (
               <button
                 key={val}
                 onClick={() => setTypeFilter(val)}
-                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                className={`flex-1 sm:flex-none px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                   typeFilter === val ? 'bg-elevado text-tinta' : 'text-tinta-2 hover:text-tinta'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-0.5 bg-hundido rounded-lg p-0.5">
+            {ORDENES.map(({ value, label }) => (
+              <button
+                key={value}
+                onClick={() => setOrden(value)}
+                className={`flex-1 sm:flex-none px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                  orden === value ? 'bg-elevado text-tinta' : 'text-tinta-2 hover:text-tinta'
                 }`}
               >
                 {label}
@@ -301,7 +331,7 @@ export default function DashboardPage() {
           </div>
         </div>
         <TransactionList
-          transactions={typeFilter === 'all' ? recent : recent.filter(tx => tx.type === typeFilter)}
+          transactions={visibles}
           loading={loading}
           onEdit={tx => { setEditing(tx); setModalOpen(true); }}
           onDelete={handleDelete}

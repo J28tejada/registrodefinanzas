@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, TextInput, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { Filter, Plus, Search, X } from 'lucide-react-native';
+import { CalendarDays, ChevronLeft, ChevronRight, Plus, Search, X } from 'lucide-react-native';
 import Texto from '../componentes/Texto';
 import Pantalla from '../componentes/Pantalla';
 import ListaDeMovimientos from '../componentes/ListaDeMovimientos';
 import CampoDeFecha from '../componentes/CampoDeFecha';
 import { useCuenta } from '../componentes/ContextoDeCuenta';
 import { useSesion } from '../componentes/ContextoDeSesion';
+import { useFormatters } from '../componentes/ContextoDeAjustes';
 import { db } from '../lib/datos';
 import { deleteTransaction, getAllTransactions } from '@compartido/db';
 import { Transaction, TransactionFilters, TransactionType } from '@compartido/types';
 import { useColores } from '../lib/colores';
+import {
+  ORDENES, OrdenDeMovimientos, Periodo, fechasDelPeriodo, inicioDeMes, moverMes,
+  ordenValido, ordenarMovimientos, periodoInicial, textoDelRango,
+} from '@compartido/movimientos-filtros';
 
 const PESTANAS: { value: TransactionType | ''; label: string }[] = [
   { value: '', label: 'Todos' },
@@ -24,12 +29,14 @@ export default function Movimientos() {
   const paleta = useColores();
   const { currentLedger, refreshLedgers, transactionVersion, setGlobalAddOpen } = useCuenta();
   const { session } = useSesion();
+  const fmt = useFormatters();
   const usuario = session?.user?.id;
+  const mesDeHoy = inicioDeMes(fmt.today());
 
   // Los mismos parámetros que la web lee de la URL: el tablero enlaza acá con
   // la categoría y el rango del mes ya puestos.
   const params = useLocalSearchParams<{
-    category?: string; type?: string; startDate?: string; endDate?: string;
+    category?: string; type?: string; startDate?: string; endDate?: string; orden?: string;
   }>();
 
   const [movimientos, setMovimientos] = useState<Transaction[]>([]);
@@ -41,9 +48,16 @@ export default function Movimientos() {
     params.type === 'income' || params.type === 'expense' ? params.type : '',
   );
   const [categoria, setCategoria] = useState(params.category ?? '');
-  const [desde, setDesde] = useState(params.startDate ?? '');
-  const [hasta, setHasta] = useState(params.endDate ?? '');
-  const [verFiltros, setVerFiltros] = useState(Boolean(params.startDate || params.endDate));
+  // Siempre hay un periodo: por defecto el mes actual. Ver todo lo que hubo
+  // desde siempre es posible (rango sin fechas), pero hay que pedirlo.
+  const [periodo, setPeriodo] = useState<Periodo>(
+    () => periodoInicial(params.startDate, params.endDate, fmt.today(), params.category),
+  );
+  const [orden, setOrden] = useState<OrdenDeMovimientos>(ordenValido(params.orden));
+  const [verFiltros, setVerFiltros] = useState(
+    periodo.modo === 'rango' && Boolean(periodo.desde || periodo.hasta),
+  );
+  const { desde, hasta } = fechasDelPeriodo(periodo);
 
   const cargar = useCallback(async () => {
     if (!usuario) return;
@@ -86,7 +100,26 @@ export default function Movimientos() {
     ]);
   };
 
-  const hayFiltroDeFecha = Boolean(desde || hasta);
+  // Tocar una fecha pasa a rango a medida, arrancando de lo que se estaba viendo.
+  const cambiarDesde = (v: string) => setPeriodo({ modo: 'rango', desde: v, hasta });
+  const cambiarHasta = (v: string) => setPeriodo({ modo: 'rango', desde, hasta: v });
+  const volverAlMes = () => {
+    setPeriodo({ modo: 'mes', mes: desde ? inicioDeMes(desde) : mesDeHoy });
+    setVerFiltros(false);
+  };
+  const esMesActual = periodo.modo === 'mes' && periodo.mes === mesDeHoy;
+  const moverPeriodo = (pasos: number) => {
+    if (periodo.modo !== 'mes') return;
+    const siguiente = moverMes(periodo.mes, pasos);
+    // No hay movimientos del futuro que mirar: el mes actual es el tope.
+    if (siguiente > mesDeHoy) return;
+    setPeriodo({ modo: 'mes', mes: siguiente });
+  };
+  const resaltarCalendario = verFiltros || periodo.modo === 'rango';
+
+  // El orden se hace acá y no en la base: es la misma lista del periodo,
+  // solo dada vuelta, y cambiarlo no tiene por qué volver a pedirla.
+  const visibles = ordenarMovimientos(movimientos, orden);
 
   return (
     <Pantalla className="gap-5">
@@ -101,12 +134,12 @@ export default function Movimientos() {
           <Pressable
             onPress={() => setVerFiltros(v => !v)}
             className={`p-2 rounded-lg border ${
-              verFiltros || hayFiltroDeFecha
+              resaltarCalendario
                 ? 'bg-hundido border-linea-fuerte'
                 : 'border-linea-fuerte'
             }`}
           >
-            <Filter size={16} color={verFiltros || hayFiltroDeFecha ? paleta.tinta : paleta.tinta2} />
+            <CalendarDays size={16} color={resaltarCalendario ? paleta.tinta : paleta.tinta2} />
           </Pressable>
           <Pressable
             onPress={() => setGlobalAddOpen(true)}
@@ -123,14 +156,57 @@ export default function Movimientos() {
         </View>
       ) : null}
 
-      {/* Pestañas de tipo y buscador. En la web van uno al lado del otro a
-          partir de `sm:`, que en un teléfono no aplica: van apilados. */}
+      {/* El periodo, siempre a la vista: se sabe de qué fechas es la lista sin
+          abrir nada. Un mes se recorre con las flechas, como en el tablero. */}
+      <View className="flex-row items-center gap-1 min-h-7">
+        {periodo.modo === 'mes' ? (
+          <>
+            <Pressable onPress={() => moverPeriodo(-1)} className="p-0.5">
+              <ChevronLeft size={16} color={paleta.tinta2} />
+            </Pressable>
+            <Texto className="text-sm text-tinta text-center" style={{ minWidth: 130 }}>
+              {fmt.monthLabel(periodo.mes)}
+            </Texto>
+            <Pressable onPress={() => moverPeriodo(1)} disabled={esMesActual} className="p-0.5"
+              style={esMesActual ? { opacity: 0.3 } : undefined}>
+              <ChevronRight size={16} color={paleta.tinta2} />
+            </Pressable>
+            {!esMesActual ? (
+              <Pressable onPress={() => setPeriodo({ modo: 'mes', mes: mesDeHoy })} className="ml-1">
+                <Texto className="text-xs font-medium text-tinta">Hoy</Texto>
+              </Pressable>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <Texto className="text-sm text-tinta">{textoDelRango(desde, hasta, fmt.date)}</Texto>
+            <Pressable onPress={volverAlMes} className="ml-2">
+              <Texto className="text-xs font-medium text-tinta-2">Ver por mes</Texto>
+            </Pressable>
+          </>
+        )}
+      </View>
+
+      {/* Tipo, orden y buscador. En la web el tipo y el orden van uno al lado
+          del otro a partir de `sm:`, que en un teléfono no aplica: van apilados. */}
       <View className="gap-2">
         <View className="flex-row gap-0.5 bg-hundido rounded-lg p-0.5">
           {PESTANAS.map(({ value, label }) => {
             const activa = tipo === value;
             return (
               <Pressable key={value} onPress={() => setTipo(value)}
+                className={`flex-1 px-3 py-1.5 rounded-md items-center ${activa ? 'bg-elevado' : ''}`}>
+                <Texto className={`text-xs font-medium ${activa ? 'text-tinta' : 'text-tinta-2'}`}>{label}</Texto>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <View className="flex-row gap-0.5 bg-hundido rounded-lg p-0.5">
+          {ORDENES.map(({ value, label }) => {
+            const activa = orden === value;
+            return (
+              <Pressable key={value} onPress={() => setOrden(value)}
                 className={`flex-1 px-3 py-1.5 rounded-md items-center ${activa ? 'bg-elevado' : ''}`}>
                 <Texto className={`text-xs font-medium ${activa ? 'text-tinta' : 'text-tinta-2'}`}>{label}</Texto>
               </Pressable>
@@ -158,48 +234,40 @@ export default function Movimientos() {
         </View>
       </View>
 
-      {categoria || hayFiltroDeFecha ? (
+      {/* La categoría, cuando se llegó desde el tablero. Las fechas ya se leen
+          arriba, en el periodo. */}
+      {categoria ? (
         <View className="flex-row flex-wrap gap-2">
-          {categoria ? (
-            <Etiqueta texto={`Categoría: ${categoria}`} onQuitar={() => setCategoria('')}
-              className="bg-hundido border-linea-fuerte" color="text-tinta" />
-          ) : null}
-          {desde ? (
-            <Etiqueta texto={`Desde: ${desde}`} onQuitar={() => setDesde('')}
-              className="bg-hundido border-linea-fuerte" color="text-tinta" />
-          ) : null}
-          {hasta ? (
-            <Etiqueta texto={`Hasta: ${hasta}`} onQuitar={() => setHasta('')}
-              className="bg-hundido border-linea-fuerte" color="text-tinta" />
-          ) : null}
+          <Etiqueta texto={`Categoría: ${categoria}`} onQuitar={() => setCategoria('')}
+            className="bg-hundido border-linea-fuerte" color="text-tinta" />
         </View>
       ) : null}
 
+      {/* Fechas a medida (se abre con el calendario de arriba) */}
       {verFiltros ? (
         <View className="bg-panel border border-t-borde-luz border-linea rounded-2xl p-4 gap-3">
-          <Texto className="text-xs text-tinta-2 font-medium">Rango de fechas</Texto>
+          <Texto className="text-xs text-tinta-2 font-medium">Elegir fechas</Texto>
           <View className="flex-row gap-3">
             <View className="flex-1 gap-1.5">
               <Texto className="text-xs text-tinta-2 leading-6">Desde</Texto>
-              <CampoDeFecha value={desde} onChange={setDesde} />
+              <CampoDeFecha value={desde} onChange={cambiarDesde} />
             </View>
             <View className="flex-1 gap-1.5">
               <Texto className="text-xs text-tinta-2 leading-6">Hasta</Texto>
-              <CampoDeFecha value={hasta} onChange={setHasta} />
+              <CampoDeFecha value={hasta} onChange={cambiarHasta} />
             </View>
           </View>
-          {hayFiltroDeFecha ? (
-            <Pressable onPress={() => { setDesde(''); setHasta(''); }}
-              className="flex-row items-center gap-1">
+          {periodo.modo === 'rango' ? (
+            <Pressable onPress={volverAlMes} className="flex-row items-center gap-1">
               <X size={14} color={paleta.tinta2} />
-              <Texto className="text-xs text-tinta-2">Limpiar fechas</Texto>
+              <Texto className="text-xs text-tinta-2">Volver al mes</Texto>
             </Pressable>
           ) : null}
         </View>
       ) : null}
 
       <ListaDeMovimientos
-        transactions={movimientos}
+        transactions={visibles}
         loading={cargando}
         onEdit={() => setGlobalAddOpen(true)}
         onDelete={borrar}
