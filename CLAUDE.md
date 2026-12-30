@@ -13,7 +13,7 @@
 ## Las dos apps
 
 La web (Next.js, raíz) y la del teléfono (Expo, `mobile/`) tienen que verse
-igual. Las mismas 21 pantallas.
+igual. Las mismas 24 pantallas.
 
 - Todo `lib/` es compartido. En el teléfono se importa como `@compartido/…`.
   Nada de `lib/` puede importar de Next.
