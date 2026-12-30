@@ -53,6 +53,11 @@ const PARES = [
   // Los días para pagar de una tarjeta. Las frases salen de
   // lib/linea-de-tiempo.ts; esto atrapa lo que se escriba suelto en una sola.
   ['components/CardTimeline.tsx', 'mobile/componentes/LineaDeTiempoDeTarjeta.tsx'],
+  // Configuración en lista, como los ajustes del teléfono. Los nombres de las
+  // secciones salen de lib/ajustes-secciones.ts; esto atrapa lo demás.
+  ['app/settings/page.tsx', 'mobile/app/settings/index.tsx'],
+  ['components/SettingsSection.tsx', 'mobile/componentes/SeccionDeAjustes.tsx'],
+  ['components/GeneralSettings.tsx', 'mobile/componentes/AjustesGenerales.tsx'],
 ];
 
 /**

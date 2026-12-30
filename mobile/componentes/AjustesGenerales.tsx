@@ -1,27 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
 import {
-  AlertCircle, CheckCircle2, Clock, Coins, Globe, Loader2, LogOut,
+  AlertCircle, CheckCircle2, Clock, Coins, Globe, Loader2,
 } from 'lucide-react-native';
-import Texto from '../componentes/Texto';
-import Pantalla from '../componentes/Pantalla';
-import Selector from '../componentes/Selector';
-import PanelDeCategorias from '../componentes/PanelDeCategorias';
-import PanelDeNotificaciones from '../componentes/PanelDeNotificaciones';
-import { useAjustes } from '../componentes/ContextoDeAjustes';
-import { useSesion } from '../componentes/ContextoDeSesion';
-import { supabase } from '../lib/supabase';
+import Texto from './Texto';
+import Selector from './Selector';
+import { useAjustes } from './ContextoDeAjustes';
 import { CURRENCIES } from '@compartido/types';
 import { makeFormatters, zonasHorarias } from '@compartido/format';
 import { useColores } from '../lib/colores';
 
-/** El gemelo de app/settings/page.tsx. */
-export default function Configuracion() {
+/** Suelta y no dentro del arreglo, para que verificar-textos la lea. */
+const OPCION_OTRA = { valor: 'otra', etiqueta: 'Otra (escribir el código)' };
+
+/**
+ * El gemelo de components/GeneralSettings.tsx: moneda, formato regional y zona
+ * horaria. Es lo que antes ocupaba la primera tarjeta de Configuración; se sacó
+ * tal cual a su propia sección.
+ */
+export default function AjustesGenerales() {
   const paleta = useColores();
-  const router = useRouter();
   const { settings, loaded, save } = useAjustes();
-  const { session } = useSesion();
 
   const [currency, setCurrency] = useState(settings.currency);
   const [locale, setLocale] = useState(settings.locale);
@@ -29,8 +28,6 @@ export default function Configuracion() {
   const [guardando, setGuardando] = useState(false);
   const [guardado, setGuardado] = useState(false);
   const [error, setError] = useState('');
-
-  const email = session?.user?.email ?? '';
 
   useEffect(() => {
     setCurrency(settings.currency);
@@ -61,11 +58,6 @@ export default function Configuracion() {
     }
   };
 
-  const salir = async () => {
-    await supabase.auth.signOut();
-    router.replace('/login');
-  };
-
   /** Al elegir moneda de la lista, el locale que le pega viene de regalo. */
   const elegirMoneda = (codigo: string) => {
     if (codigo === 'otra') return;
@@ -76,19 +68,14 @@ export default function Configuracion() {
 
   if (!loaded) {
     return (
-      <View className="flex-1 items-center justify-center">
+      <View className="items-center justify-center h-64">
         <Loader2 size={24} color={paleta.tinta2} />
       </View>
     );
   }
 
   return (
-    <Pantalla className="gap-6" keyboardShouldPersistTaps="handled">
-      <View>
-        <Texto className="text-xl font-semibold text-tinta">Configuración</Texto>
-        <Texto className="text-tinta-2 text-sm">Moneda, formato y zona horaria de tu cuenta</Texto>
-      </View>
-
+    <View className="gap-6">
       {error ? (
         <View className="flex-row items-start gap-2 bg-peligro/10 border border-peligro/20 rounded-xl px-4 py-3">
           <View className="mt-0.5"><AlertCircle size={16} color={paleta.peligro} /></View>
@@ -115,7 +102,7 @@ export default function Configuracion() {
             value={CURRENCIES.some(c => c.code === currency) ? currency : 'otra'}
             opciones={[
               ...CURRENCIES.map(c => ({ valor: c.code, etiqueta: `${c.code} — ${c.name}` })),
-              { valor: 'otra', etiqueta: 'Otra (escribir el código)' },
+              OPCION_OTRA,
             ]}
             onChange={elegirMoneda}
             titulo="Moneda"
@@ -200,27 +187,6 @@ export default function Configuracion() {
           </Texto>
         </Pressable>
       </View>
-
-      <PanelDeNotificaciones />
-
-      <PanelDeCategorias />
-
-      {/* Cuenta */}
-      <View className="bg-panel border border-t-borde-luz border-linea rounded-2xl p-4 flex-row items-center gap-3">
-        <View className="flex-1">
-          <Texto className="text-sm text-tinta font-medium" numberOfLines={1}>
-            {email || 'Sesión iniciada'}
-          </Texto>
-          <Texto className="text-xs text-tinta-2">Tus datos son solo tuyos: nadie más los ve.</Texto>
-        </View>
-        <Pressable
-          onPress={salir}
-          className="px-3 py-2 bg-hundido active:bg-peligro/85 rounded-lg flex-row items-center gap-1.5"
-        >
-          <LogOut size={14} color={paleta.tinta} />
-          <Texto className="text-tinta text-xs font-medium">Salir</Texto>
-        </Pressable>
-      </View>
-    </Pantalla>
+    </View>
   );
 }

@@ -147,6 +147,7 @@ export function avisoDelCorreo(
 export const AVISO_DE_PRUEBA: Aviso = {
   titulo: 'Las notificaciones funcionan',
   cuerpo: 'Así te van a llegar los recordatorios y los avisos del banco.',
-  url: '/settings',
+  // Vuelve a la sección donde se tocó Probar, no a la lista de Configuración.
+  url: '/settings/notificaciones',
   tag: 'prueba',
 };
