@@ -59,8 +59,8 @@ import type { MovimientoDeCorreo } from './correos/leer';
 import { cuentasMasUsadas, posibleRepetido, type CorreoGuardado, type CorreoPorConfirmar } from './correos/sugerir';
 import type { CambioDeCorreo } from './correos-campos';
 import {
-  avisoDeCorte, categoriaAlPasar, leerPedidoDePase, leerPedidoDeVuelta,
-  type LugarAnterior, type PedidoDePase, type PedidoDeVuelta, type ResultadoDePase, type ResultadoDeVuelta,
+  avisoDeCorte, leerPedidoDePase, leerPedidoDeVuelta, planDeCategorias,
+  type CategoriaPorCrear, type LugarAnterior, type PedidoDePase, type PedidoDeVuelta, type ResultadoDePase, type ResultadoDeVuelta,
 } from './pasar-de-cuenta';
 import {
   AJUSTES_DE_PUSH_POR_DEFECTO, type AjustesDePush, type SuscripcionDePush,
@@ -692,10 +692,33 @@ export async function updateTransaction(
     if (!(await getLedgerRole(db, datos.ledger_id))) return null;
   }
 
-  const { data, error } = await db.supabase
-    .from('transactions').update(campos).eq('id', id).select().maybeSingle();
-  if (error) fallar('No se pudo actualizar el movimiento', error);
-  return data ? rowToTransaction(data) : null;
+  const guardar = async () => {
+    const { data, error } = await db.supabase
+      .from('transactions').update(campos).eq('id', id).select().maybeSingle();
+    if (error) fallar('No se pudo actualizar el movimiento', error);
+    return data ? rowToTransaction(data) : null;
+  };
+  if (!datos.ledger_id || datos.ledger_id === actual.ledger_id) return guardar();
+
+  // Cambia de cuenta: la categoría va con él y, si allá no existe, se crea. Es
+  // la misma regla que `pasarDeCuenta`, para que dé igual por dónde se pase.
+  const destino = await getLedgerById(db, datos.ledger_id);
+  if (!destino) return null;
+  const queda = {
+    type: datos.type ?? actual.type,
+    ledger_id: actual.ledger_id,
+    category: datos.category ?? actual.category,
+    // La subcategoría es de su categoría: si vino otra sin decir cuál, ninguna.
+    subcategory: datos.subcategory !== undefined ? datos.subcategory
+      : (datos.category ?? actual.category) === actual.category ? actual.subcategory : null,
+  };
+  const { lugares: [lugar], porCrear } = planDeCategorias(
+    [queda], {}, ...await categoriasParaPasar(db, destino.id, [actual.ledger_id]));
+  Object.assign(campos, lugar, { scope: destino.type });
+  return conCategoriasNuevas(db, destino.id, porCrear, async () => {
+    const tx = await guardar();
+    return { resultado: tx, sirvio: tx !== null };
+  }).then(r => r.resultado);
 }
 
 /**
@@ -766,11 +789,93 @@ async function cambiarDeLugar(db: Db, cambios: CambioDeLugar[], soloEn?: string)
   return hechos;
 }
 
+/** Las categorías de la cuenta a donde van y las de las cuentas de donde salen. */
+async function categoriasParaPasar(
+  db: Db, destino: string, origenes: (string | null | undefined)[],
+): Promise<[Category[], Category[]]> {
+  const ids = [...new Set(origenes.filter((o): o is string => !!o && o !== destino))];
+  const [delDestino, ...delOrigen] = await Promise.all([destino, ...ids].map(id => getCategories(db, id)));
+  return [delDestino, delOrigen.flat()];
+}
+
+/**
+ * Crea las categorías que faltan, hace el trabajo y, si no sirvió, las saca.
+ *
+ * Van antes que los movimientos y no después: al revés, un corte en el medio
+ * dejaría movimientos con una categoría que no existe, que no entra en ningún
+ * presupuesto ni se puede elegir. Así, lo peor que puede quedar es una categoría
+ * vacía, y también eso se deshace: se sacan las que nadie llegó a usar.
+ */
+async function conCategoriasNuevas<T>(
+  db: Db, cuentaId: string, porCrear: CategoriaPorCrear[],
+  trabajo: () => Promise<{ resultado: T; sirvio: boolean }>,
+): Promise<{ resultado: T; creadas: Category[] }> {
+  const creadas: Category[] = [];
+  const quitarSobrantes = async () => {
+    // Limpiar no puede tapar lo que pasó: si falla, queda una categoría vacía.
+    const quitadas = await quitarCategoriasSinUso(db, cuentaId, creadas.map(c => c.id)).catch((): string[] => []);
+    return creadas.filter(c => !quitadas.includes(c.id));
+  };
+
+  try {
+    // De la que inventó el plan a la que quedó en la base.
+    const deVerdad = new Map<string, string>();
+    for (const nueva of porCrear) {
+      const parent_id = nueva.parent_id ? deVerdad.get(nueva.parent_id) ?? nueva.parent_id : null;
+      const { type, name, icon, color } = nueva;
+      const res = await createCategory(db, { ledger_id: cuentaId, type, name, icon, color, parent_id });
+      if (!('error' in res)) {
+        creadas.push(res);
+        deVerdad.set(nueva.id, res.id);
+        continue;
+      }
+      // Ya está: la creó mientras tanto otra persona de la cuenta, u otra
+      // pantalla. Sirve esa, que además no es nuestra para sacarla después.
+      const ya = (await getCategories(db, cuentaId))
+        .find(c => c.type === type && c.name === name && (c.parent_id ?? null) === parent_id);
+      if (!ya) throw new Error(res.error);
+      deVerdad.set(nueva.id, ya.id);
+    }
+    const { resultado, sirvio } = await trabajo();
+    return { resultado, creadas: sirvio ? creadas : await quitarSobrantes() };
+  } catch (err) {
+    await quitarSobrantes();
+    throw err;
+  }
+}
+
+/**
+ * Saca, de estas categorías, las que no usa nadie: ni un movimiento, ni un
+ * presupuesto, ni una subcategoría que no esté también en la lista. Devuelve
+ * los ids de las que sacó.
+ */
+async function quitarCategoriasSinUso(db: Db, cuentaId: string, ids: string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const todas = await getCategories(db, cuentaId);
+  const candidatas = todas.filter(c => ids.includes(c.id) && c.origen === 'usuario');
+  const quitadas: string[] = [];
+
+  // Las subcategorías primero: borrar una principal se las lleva por la FK, con
+  // las que haya agregado otra persona incluidas.
+  for (const c of [...candidatas.filter(x => x.parent_id), ...candidatas.filter(x => !x.parent_id)]) {
+    if (!c.parent_id) {
+      if (todas.some(h => h.parent_id === c.id && !quitadas.includes(h.id))) continue;
+      const { data, error } = await db.supabase
+        .from('budgets').select('id').eq('ledger_id', cuentaId).eq('category', c.name).limit(1);
+      if (error) fallar('No se pudo verificar el presupuesto de la categoría', error);
+      if ((data ?? []).length > 0) continue;
+    }
+    if ((await deleteCategory(db, c.id)).ok) quitadas.push(c.id);
+  }
+  return quitadas;
+}
+
 /**
  * Pasa movimientos ya anotados a otra cuenta del usuario.
  *
- * Es el mismo movimiento: cambia de cuenta, de ámbito (lo decide la cuenta) y,
- * si hace falta, de categoría. La fecha, la hora, el monto, el tipo, la
+ * Es el mismo movimiento con la misma categoría: cambia de cuenta y de ámbito
+ * (lo decide la cuenta). Si la categoría no existe allá se crea, salvo que se
+ * haya elegido otra para todos. La fecha, la hora, el monto, el tipo, la
  * tarjeta, la descripción y el origen no se tocan, así que el aviso del correo
  * o la línea del banco que lo anotó lo sigue reconociendo. Los saldos, el mes y
  * los presupuestos de las dos cuentas se calculan de los movimientos: no hay
@@ -793,9 +898,7 @@ export async function pasarDeCuenta(
   const destino = cuentas.has(ledger_id) ? await getLedgerById(db, ledger_id) : null;
   if (!destino) return { ok: false, error: 'No tenés acceso a esa cuenta.' };
 
-  const [movimientos, delDestino] = await Promise.all([
-    movimientosPorId(db, ids, cuentas), getCategories(db, destino.id),
-  ]);
+  const movimientos = await movimientosPorId(db, ids, cuentas);
   if (movimientos.length !== ids.length) {
     return { ok: false, error: 'Algunos de esos movimientos ya no están. Recargá la lista y elegilos de nuevo.' };
   }
@@ -814,17 +917,24 @@ export async function pasarDeCuenta(
     }
   }
 
+  const { lugares, porCrear } = planDeCategorias(
+    aPasar, categorias, ...await categoriasParaPasar(db, destino.id, aPasar.map(m => m.ledger_id)));
   const cambios: { id: string; campos: { ledger_id: string; scope: string; category: string; subcategory: string | null } }[] = [];
-  for (const m of aPasar) {
-    const categoria = categoriaAlPasar(m, categorias[m.type], delDestino);
-    if (!categoria) return { ok: false, error: `Esa categoría no existe en ${destino.name}. Elegí otra.` };
-    cambios.push({ id: m.id, campos: { ledger_id: destino.id, scope: destino.type, ...categoria } });
+  for (const [i, m] of aPasar.entries()) {
+    const lugar = lugares[i];
+    if (!lugar) return { ok: false, error: `Esa categoría no existe en ${destino.name}. Elegí otra.` };
+    cambios.push({ id: m.id, campos: { ledger_id: destino.id, scope: destino.type, ...lugar } });
   }
 
-  const hechos = await cambiarDeLugar(db, agruparPorCambio(cambios));
+  const { resultado: hechos, creadas } = await conCategoriasNuevas(db, destino.id, porCrear, async () => {
+    const pasados = await cambiarDeLugar(db, agruparPorCambio(cambios));
+    // Cortado por la mitad, algunas pueden haber quedado sin ningún movimiento.
+    return { resultado: pasados, sirvio: pasados.size === cambios.length };
+  });
   return {
     ok: true,
     pasados: hechos.size,
+    creadas: creadas.map(({ id, name, parent_id }) => ({ id, name, parent_id })),
     porAsignar: cambios.filter(c => hechos.has(c.id) && esPorAsignar(c.campos.category)).length,
     anteriores: aPasar.filter(m => hechos.has(m.id)).map(m => ({
       id: m.id, ledger_id: m.ledger_id, category: m.category, subcategory: m.subcategory ?? null,
@@ -834,7 +944,8 @@ export async function pasarDeCuenta(
 }
 
 /**
- * Deshace un pase: cada movimiento vuelve a su cuenta con la categoría que tenía.
+ * Deshace un pase: cada movimiento vuelve a su cuenta con la categoría que tenía,
+ * y las categorías que el pase creó se sacan si nadie más las usó.
  *
  * Solo los que siguen en la cuenta a la que se pasaron: uno que después se
  * borró o se llevó a otra parte ya lo decidió alguien, y no se pisa.
@@ -844,7 +955,7 @@ export async function devolverDeCuenta(
 ): Promise<({ ok: true } & ResultadoDeVuelta) | { ok: false; error: string }> {
   const leido = leerPedidoDeVuelta(pedido as unknown as Record<string, unknown>);
   if (!leido.ok) return leido;
-  const { ledger_id, anteriores } = leido.pedido;
+  const { ledger_id, anteriores, creadas = [] } = leido.pedido;
 
   const cuentas = new Set(await misCuentas(db));
   if (!cuentas.has(ledger_id) || anteriores.some(a => a.ledger_id !== null && !cuentas.has(a.ledger_id))) {
@@ -875,9 +986,13 @@ export async function devolverDeCuenta(
   if (cambios.length === 0) return { ok: false, error: 'Esos movimientos ya no están en esa cuenta.' };
 
   const hechos = await cambiarDeLugar(db, agruparPorCambio(cambios), ledger_id);
+  // Los movimientos ya volvieron, que es lo que se pidió: si esto falla, lo que
+  // queda es una categoría vacía y no un error.
+  const quitadas = await quitarCategoriasSinUso(db, ledger_id, creadas).catch((): string[] => []);
   return {
     ok: true,
     devueltos: hechos.size,
+    categoriasQuitadas: quitadas.length,
     aviso: hechos.size < cambios.length ? avisoDeCorte(hechos.size, cambios.length) : '',
   };
 }

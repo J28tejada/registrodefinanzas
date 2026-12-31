@@ -46,7 +46,7 @@ export default function HojaDePase({ movimientos, onCerrar, onPasados }: {
   const [elegidas, setElegidas] = useState<CategoriasAlPasar>({});
   const [pasando, setPasando] = useState(false);
   const [error, setError] = useState('');
-  const { categorias, cargando, error: errorCats } = useCategoriasDe(destinoId || null);
+  const { categorias, cargando, error: errorCats, refrescar } = useCategoriasDe(destinoId || null);
 
   const pasar = async (pedidas: CategoriasAlPasar) => {
     const destino = cuentas.find(l => l.id === destinoId);
@@ -58,6 +58,7 @@ export default function HojaDePase({ movimientos, onCerrar, onPasados }: {
         ids: losQueSePasan(movimientos, destino.id).map(m => m.id), ledger_id: destino.id, categorias: pedidas,
       });
       if (!r.ok) { setError(r.error); return; }
+      refrescar();
       onPasados(r, destino);
     } catch {
       setError(PASE.fallo);
@@ -73,7 +74,7 @@ export default function HojaDePase({ movimientos, onCerrar, onPasados }: {
       categorias={categorias} cargando={cargando}
       elegidas={elegidas} onElegir={(tipo, c) => setElegidas(p => ({ ...p, [tipo]: c }))}
       dinero={fmt.money} pasando={pasando} error={error || (destinoId ? errorCats : '')}
-      // Sin las categorías cargadas todo iría a "Por asignar" sin querer.
+      // Sin las categorías cargadas no se puede decir cuáles se van a crear.
       bloqueada={!!errorCats}
       onPasar={pasar} onCerrar={onCerrar}
     />
@@ -168,6 +169,7 @@ export function PanelDePase({
           previa={p}
           etiqueta={etiquetaDeCategoria(p.tipo, previas.length > 1)}
           categorias={categorias}
+          cuenta={destino?.name ?? ''}
           eleccion={eleccionDe(p)}
           onElegir={c => onElegir(p.tipo, c)}
         />
@@ -239,10 +241,12 @@ export function PanelDePase({
 }
 
 /** La categoría que les queda allá a los de un tipo y, si tiene, la subcategoría. */
-function SelectorDeCategoria({ previa, etiqueta, categorias, eleccion, onElegir }: {
+function SelectorDeCategoria({ previa, etiqueta, categorias, cuenta, eleccion, onElegir }: {
   previa: PreviaDeTipo;
   etiqueta: string;
   categorias: Category[];
+  /** El nombre de la cuenta a la que van. */
+  cuenta: string;
   eleccion: CategoriaAlPasar;
   onElegir: (c: CategoriaAlPasar) => void;
 }) {
@@ -252,7 +256,7 @@ function SelectorDeCategoria({ previa, etiqueta, categorias, eleccion, onElegir 
   const subs = actual
     ? categorias.filter(c => c.parent_id === actual.id).sort((a, b) => a.name.localeCompare(b.name, 'es'))
     : [];
-  const explicacion = explicarCategoria(previa, eleccion);
+  const explicacion = explicarCategoria(previa, eleccion, cuenta);
 
   return (
     <View className="gap-3">
@@ -265,8 +269,8 @@ function SelectorDeCategoria({ previa, etiqueta, categorias, eleccion, onElegir 
             ? { modo: 'misma' }
             : { modo: 'elegida', category: v, subcategory: null })}
           opciones={[
-            // Solo si a alguno le sirve: si no, "la misma" sería mentira.
-            ...(previa.conservan > 0 ? [{ valor: MISMA, etiqueta: PASE.misma }] : []),
+            // Con todos en "Por asignar", "la misma" sería esa: no hace falta dos veces.
+            ...(previa.conCategoria > 0 ? [{ valor: MISMA, etiqueta: PASE.misma }] : []),
             { valor: POR_ASIGNAR, etiqueta: POR_ASIGNAR },
             ...principales.map(c => ({ valor: c.name, etiqueta: c.name })),
           ]}

@@ -6,6 +6,7 @@ import { Plus, Search, CalendarDays, X, Loader2, ChevronLeft, ChevronRight, List
 import TransactionList from '@/components/TransactionList';
 import AddTransactionModal from '@/components/AddTransactionModal';
 import MoveToLedgerSheet from '@/components/MoveToLedgerSheet';
+import { useCategories } from '@/components/CategoriesContext';
 import { useLedger } from '@/components/LedgerContext';
 import { useFormatters } from '@/components/SettingsContext';
 import { Transaction, TransactionType } from '@/lib/types';
@@ -37,6 +38,7 @@ export default function TransactionsPage() {
 
 function TransactionsInner() {
   const { currentLedger, refreshLedgers, transactionVersion } = useLedger();
+  const { refrescar: refrescarCategorias } = useCategories();
   const searchParams = useSearchParams();
   const fmt = useFormatters();
   const mesDeHoy = inicioDeMes(fmt.today());
@@ -163,6 +165,7 @@ function TransactionsInner() {
       // Con el error a la vista el botón sigue: se puede volver a intentar.
       if (!res.ok) { setPase({ texto: datos.error ?? PASE.falloAlDeshacer, vuelta }); return; }
       setPase({ texto: textoDeDevueltos(datos as ResultadoDeVuelta), vuelta: null });
+      refrescarCategorias();
       handleSave();
     } catch {
       setPase({ texto: PASE.falloAlDeshacer, vuelta });
@@ -453,7 +456,7 @@ function TransactionsInner() {
             setElegidos(null);
             setPase({
               texto: textoDePasados(r, destino.name),
-              vuelta: { ledger_id: destino.id, anteriores: r.anteriores },
+              vuelta: { ledger_id: destino.id, anteriores: r.anteriores, creadas: r.creadas.map(c => c.id) },
             });
             handleSave();
           }}

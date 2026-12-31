@@ -9,13 +9,14 @@ import CampoDeFecha from './CampoDeFecha';
 import IconoDeCategoria from './IconoDeCategoria';
 import { useCuenta } from './ContextoDeCuenta';
 import { useSesion } from './ContextoDeSesion';
-import { useCategoriasDe } from './ContextoDeCategorias';
+import { useCategorias, useCategoriasDe } from './ContextoDeCategorias';
 import { useFormatters } from './ContextoDeAjustes';
 import { db } from '../lib/datos';
 import { createCategory, createTransaction, getCards, updateTransaction } from '@compartido/db';
 import {
   BorradorDeMovimiento, Card, CARD_GROUPS, CARD_KIND_LABEL, LEDGER_COLOR_MAP, Transaction, TransactionType,
 } from '@compartido/types';
+import { avisoAlCambiarDeCuenta } from '@compartido/pasar-de-cuenta';
 import { DIBUJO_POR_ASIGNAR, POR_ASIGNAR, esPorAsignar } from '@compartido/por-asignar';
 import { useColores } from '../lib/colores';
 import Vidrio from './Vidrio';
@@ -72,8 +73,9 @@ export default function ModalDeMovimiento({
   const [form, setForm] = useState<Borrador>(vacio);
   // Las de la cuenta elegida en el formulario, no las de la activa.
   const {
-    para, subDe, refrescar: refrescarCategorias, cargando: cargandoCats, error: errorCats,
+    categorias: todas, para, subDe, refrescar: refrescarCategorias, cargando: cargandoCats, error: errorCats,
   } = useCategoriasDe(form.ledger_id);
+  const { dibujoDe } = useCategorias();
   const [cards, setCards] = useState<Card[]>([]);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
@@ -118,6 +120,11 @@ export default function ModalDeMovimiento({
   const subcategorias = elegida ? subDe(elegida.id) : [];
   const porAsignar = esPorAsignar(form.category);
   const cuentaElegida = ledgers.find(l => l.id === form.ledger_id);
+  // Editando, cambiar la cuenta alcanza para pasarlo: conserva su categoría, y
+  // la que allá no existe se crea al guardar. Se avisa antes, no después.
+  const cambiaDeCuenta = !!editando && form.ledger_id !== (editando.ledger_id ?? '');
+  const avisoDeCategoria = cambiaDeCuenta && form.category && !cargandoCats && !errorCats
+    ? avisoAlCambiarDeCuenta(form, todas, cuentaElegida?.name ?? '') : '';
 
   const guardar = async () => {
     if (!usuario) return;
@@ -152,7 +159,13 @@ export default function ModalDeMovimiento({
         source: borradorInicial?.source ?? ('manual' as const),
         receipt_url: null,
       };
-      if (editando) { await updateTransaction(d, editando.id, datos); onGuardado(); }
+      if (editando) {
+        const guardado = await updateTransaction(d, editando.id, datos);
+        if (!guardado) throw new Error('No se guardó: ese movimiento ya no está o no tenés acceso a la cuenta.');
+        // La que se acaba de crear tiene que estar la próxima vez que se abra.
+        if (cambiaDeCuenta) refrescarCategorias();
+        onGuardado();
+      }
       else {
         // La hora del aviso del banco, si vino de uno. Si se cambió el día, ya
         // no es la hora de este movimiento, y no se guarda.
@@ -209,7 +222,11 @@ export default function ModalDeMovimiento({
                 <Selector
                   titulo="Cuenta"
                   value={form.ledger_id}
-                  onChange={v => setForm(p => ({ ...p, ledger_id: v, category: '', subcategory: '' }))}
+                  // Uno ya anotado se lleva su categoría a la otra cuenta. En uno
+                  // nuevo se elige de la lista de la cuenta donde se anota.
+                  onChange={v => setForm(p => ({
+                    ...p, ledger_id: v, ...(editando ? {} : { category: '', subcategory: '' }),
+                  }))}
                   opciones={ledgers.map(l => ({
                     valor: l.id, etiqueta: l.name, color: LEDGER_COLOR_MAP[l.color].main,
                   }))}
@@ -277,7 +294,9 @@ export default function ModalDeMovimiento({
                   ? <IconoDeCategoria icon={elegida.icon} color={elegida.color} type={elegida.type} size="sm" />
                   : porAsignar
                     ? <IconoDeCategoria {...DIBUJO_POR_ASIGNAR} type={form.type} size="sm" />
-                    : <View className="w-8 h-8" />}
+                    : form.category
+                      ? <IconoDeCategoria {...dibujoDe(form.category, form.type)} type={form.type} size="sm" />
+                      : <View className="w-8 h-8" />}
                 <Texto className={`flex-1 text-sm ${form.category ? 'text-tinta' : 'text-tinta-2'}`} numberOfLines={1}>
                   {form.category || 'Seleccionar categoría'}
                 </Texto>
@@ -369,6 +388,10 @@ export default function ModalDeMovimiento({
                   {form.type === 'expense' ? 'Se descuenta del saldo igual' : 'Se suma al saldo igual'}, y
                   queda en la lista de por asignar hasta que lo edites y le pongas la categoría.
                 </Texto>
+              ) : null}
+
+              {avisoDeCategoria && !categoriasAbiertas ? (
+                <Texto className="text-xs text-tinta-2 pt-1">{avisoDeCategoria}</Texto>
               ) : null}
 
               {/* El segundo nivel, solo si la categoría elegida tiene. */}

@@ -108,3 +108,67 @@ do $$ begin
   assert not exists (select * from antes except select * from public.ledger_stats('00000000-0000-0000-0000-0000000000a1')), 'al deshacer los saldos no vuelven a ser los de antes';
   raise notice '✓ deshacer deja los saldos como estaban';
 end $$;
+
+-- ─── La categoría que allá no existe, que se crea al pasar ───────────────────
+-- Lo que hace lib/db.ts: la crea, después mueve, y al deshacer la saca si nadie
+-- la usa. Acá se prueba que las políticas y el índice lo permitan y lo frenen.
+do $$
+declare
+  ana constant uuid := '00000000-0000-0000-0000-0000000000a1';
+  personal constant uuid := '20000000-0000-0000-0000-0000000000a1';
+  taller constant uuid := '20000000-0000-0000-0000-0000000000a2';
+  ajena constant uuid := '20000000-0000-0000-0000-0000000000b1';
+  nueva uuid;
+  saldo_personal numeric := (select balance from public.ledger_stats(ana) where ledger_id = personal);
+  saldo_taller numeric := (select balance from public.ledger_stats(ana) where ledger_id = taller);
+begin
+  assert not exists (select 1 from public.categories where ledger_id = taller and name = 'Suscripciones'), 'la prueba ya no prueba nada: el negocio trae Suscripciones';
+  insert into public.categories (user_id, ledger_id, name, type, icon, color)
+    select ana, taller, name, type, icon, color from public.categories
+     where ledger_id = personal and type = 'expense' and name = 'Suscripciones' and parent_id is null
+    returning id into nueva;
+  assert nueva is not null, 'no se pudo crear la categoría en la otra cuenta';
+  insert into public.categories (user_id, ledger_id, name, type, parent_id) values (ana, taller, 'Software', 'expense', nueva);
+  update public.transactions set ledger_id = taller, scope = 'business', category = 'Suscripciones', subcategory = 'Software'
+   where id = '30000000-0000-0000-0000-000000000001';
+
+  assert (select balance from public.ledger_stats(ana) where ledger_id = personal) = saldo_personal + 1200.50, 'el saldo de la cuenta de donde sale no cierra';
+  assert (select balance from public.ledger_stats(ana) where ledger_id = taller) = saldo_taller - 1200.50, 'el saldo de la cuenta a donde va no cierra';
+  assert (select total from public.summary_by_category(ana, taller, '2026-03-01', '2026-03-31') where category = 'Suscripciones') = 1200.50, 'la categoría creada no suma en el mes';
+  raise notice '✓ con la categoría creada, los saldos y el mes cierran';
+
+  begin
+    insert into public.categories (user_id, ledger_id, name, type) values (ana, taller, 'Suscripciones', 'expense');
+    raise exception 'se pudo crear dos veces la misma categoría';
+  exception when unique_violation then null;
+  end;
+  begin
+    insert into public.categories (user_id, ledger_id, name, type) values (ana, ajena, 'Suscripciones nuevas', 'expense');
+    raise exception 'se pudo crear una categoría en la cuenta de otra persona';
+  exception when insufficient_privilege then null;
+  end;
+  raise notice '✓ no se repite, y no se puede crear en una cuenta ajena';
+
+  update public.transactions set ledger_id = personal, scope = 'personal', category = 'Suscripciones', subcategory = null
+   where id = '30000000-0000-0000-0000-000000000001';
+  delete from public.categories where parent_id = nueva;
+  delete from public.categories where id = nueva;
+  assert (select balance from public.ledger_stats(ana) where ledger_id = personal) = saldo_personal, 'al deshacer el saldo no vuelve';
+  assert not exists (select 1 from public.categories where ledger_id = taller and name = 'Suscripciones'), 'la categoría creada no se fue';
+  raise notice '✓ deshacer deja las dos cuentas como estaban';
+end $$;
+
+-- En una compartida la puede crear cualquiera de los que la usan, no solo el dueño.
+reset role;
+insert into public.ledger_members (ledger_id, user_id, role)
+values ('20000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000a1', 'member');
+set role authenticated;
+do $$
+begin
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', false);
+  insert into public.categories (user_id, ledger_id, name, type)
+  values ('00000000-0000-0000-0000-0000000000a1', '20000000-0000-0000-0000-0000000000b1', 'La creó Ana', 'expense');
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', false);
+  assert exists (select 1 from public.categories where name = 'La creó Ana'), 'el dueño no ve la que creó la otra persona';
+  raise notice '✓ en una cuenta compartida la crea cualquiera de los dos y la ven los dos';
+end $$;
