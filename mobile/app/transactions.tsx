@@ -9,6 +9,7 @@ import ListaDeMovimientos from '../componentes/ListaDeMovimientos';
 import HojaDePase from '../componentes/HojaDePase';
 import Vidrio from '../componentes/Vidrio';
 import CampoDeFecha from '../componentes/CampoDeFecha';
+import { useCategorias } from '../componentes/ContextoDeCategorias';
 import { useCuenta } from '../componentes/ContextoDeCuenta';
 import { useSesion } from '../componentes/ContextoDeSesion';
 import { useFormatters } from '../componentes/ContextoDeAjustes';
@@ -35,6 +36,7 @@ export default function Movimientos() {
   const paleta = useColores();
   const insets = useSafeAreaInsets();
   const { currentLedger, refreshLedgers, transactionVersion, setGlobalAddOpen, abrirMovimiento } = useCuenta();
+  const { refrescar: refrescarCategorias } = useCategorias();
   const { session } = useSesion();
   const fmt = useFormatters();
   const usuario = session?.user?.id;
@@ -146,6 +148,7 @@ export default function Movimientos() {
       // Con el error a la vista el botón sigue: se puede volver a intentar.
       if (!r.ok) { setPase({ texto: r.error, vuelta }); return; }
       setPase({ texto: textoDeDevueltos(r), vuelta: null });
+      refrescarCategorias();
       cargar();
       refreshLedgers();
     } catch {
@@ -410,7 +413,7 @@ export default function Movimientos() {
           setElegidos(null);
           setPase({
             texto: textoDePasados(r, destino.name),
-            vuelta: { ledger_id: destino.id, anteriores: r.anteriores },
+            vuelta: { ledger_id: destino.id, anteriores: r.anteriores, creadas: r.creadas.map(c => c.id) },
           });
           cargar();
           refreshLedgers();

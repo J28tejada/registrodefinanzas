@@ -474,8 +474,8 @@ const delNegocio = (
 
 /**
  * La hoja para pasarlos, con todo lo que puede mostrar: gastos e ingresos en la
- * misma tanda, uno que ya está allá, una categoría con subcategoría y una que
- * no existe en la otra cuenta.
+ * misma tanda, uno que ya está allá y categorías que no existen en la otra
+ * cuenta, que se van a crear.
  */
 export const PASE_HOJA: Pieza & {
   movimientos: Transaction[]; cuentas: LedgerWithStats[]; destinoId: string; categorias: Category[];

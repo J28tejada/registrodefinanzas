@@ -138,17 +138,22 @@ movimientos sin confirmar.
 
 ## Pasar movimientos de una cuenta a otra
 
-"Elegir varios" en Movimientos. Es un UPDATE del mismo movimiento (cuenta,
-ámbito y categoría), sin tabla ni función propia: saldos, mes y presupuestos se
-calculan de `transactions`, y las políticas de la 0003 ya separan las cuentas
-ajenas.
+"Elegir varios" en Movimientos, o editar uno y cambiarle la cuenta. Es un UPDATE
+del mismo movimiento (cuenta, ámbito y categoría), sin tabla ni función propia:
+saldos, mes y presupuestos se calculan de `transactions`, y las políticas de la
+0003 ya separan las cuentas ajenas.
 
 - Las reglas y los textos son `lib/pasar-de-cuenta.ts`; lo que toca la base,
   `pasarDeCuenta` y `devolverDeCuenta` en `lib/db.ts`, que revisan todo antes de
   escribir. Pruebas: `scripts/pruebas/pasar-de-cuenta.prueba.ts` y
   `scripts/pg/pasar-de-cuenta.prueba.sql` (saldos y RLS).
-- La categoría es de cada cuenta: se conserva si allá existe con ese nombre, y
-  si no queda en "Por asignar". Nunca se escribe una que la cuenta no tiene.
+- El movimiento se lleva su categoría y su subcategoría. Las categorías son de
+  cada cuenta: si allá no existe con ese nombre (sin mirar mayúsculas, tildes ni
+  espacios), se crea con el mismo ícono y color (`planDeCategorias`). Vale igual
+  para `updateTransaction` y para `pasarDeCuenta`. "Por asignar" nunca se crea.
+- Se crean antes de mover y, si el cambio falla, se sacan las que quedaron sin
+  uso. Deshacer también las saca, salvo que ya las use otro movimiento, un
+  presupuesto o una subcategoría.
 - El movimiento conserva su id, así que el aviso del correo sigue enlazado y no
   se anota de nuevo. Por eso mismo `cuentaDelCorreo` mira la mayoría de los
   últimos avisos y no el último: pasar uno no puede mover los que vienen.

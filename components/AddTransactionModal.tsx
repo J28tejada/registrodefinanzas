@@ -3,11 +3,12 @@
 import { useState, useEffect } from 'react';
 import { X, Loader2, CheckCircle2, AlertCircle, ChevronDown, Plus } from 'lucide-react';
 import { BorradorDeMovimiento, Transaction, TransactionType, TransactionScope, AIInterpretation, LEDGER_COLOR_MAP, Card, CARD_GROUPS } from '@/lib/types';
-import { useCategoriesOf } from './CategoriesContext';
+import { useCategories, useCategoriesOf } from './CategoriesContext';
 import CategoryIcon from './CategoryIcon';
 import { useLedger } from './LedgerContext';
 import { useFormatters } from './SettingsContext';
 import VoiceInput from './VoiceInput';
+import { avisoAlCambiarDeCuenta } from '@/lib/pasar-de-cuenta';
 import { DIBUJO_POR_ASIGNAR, POR_ASIGNAR, esPorAsignar } from '@/lib/por-asignar';
 
 interface AddTransactionModalProps {
@@ -58,8 +59,9 @@ export default function AddTransactionModal({
   const [form, setForm] = useState<FormData>(defaultForm);
   // Las de la cuenta elegida en el formulario, no las de la activa.
   const {
-    para, subDe, refrescar: refrescarCategorias, cargando: cargandoCats, error: errorCats,
+    categorias, para, subDe, refrescar: refrescarCategorias, cargando: cargandoCats, error: errorCats,
   } = useCategoriesOf(form.ledger_id);
+  const { dibujoDe } = useCategories();
   const [saving, setSaving] = useState(false);
   const [interpreting, setInterpreting] = useState(false);
   const [interpretation, setInterpretation] = useState<AIInterpretation | null>(null);
@@ -84,6 +86,11 @@ export default function AddTransactionModal({
   const elegida = categories.find(c => c.name === form.category) ?? null;
   const subcategorias = elegida ? subDe(elegida.id) : [];
   const porAsignar = esPorAsignar(form.category);
+  // Editando, cambiar la cuenta alcanza para pasarlo: conserva su categoría, y
+  // la que allá no existe se crea al guardar. Se avisa antes, no después.
+  const cambiaDeCuenta = !!editingTransaction && form.ledger_id !== (editingTransaction.ledger_id ?? '');
+  const avisoDeCategoria = cambiaDeCuenta && form.category && !cargandoCats && !errorCats
+    ? avisoAlCambiarDeCuenta(form, categorias, selectedLedger?.name ?? '') : '';
   const [categoriasAbiertas, setCategoriasAbiertas] = useState(false);
   const [creandoCategoria, setCreandoCategoria] = useState(false);
 
@@ -189,7 +196,9 @@ export default function AddTransactionModal({
             ? borradorInicial.hora : undefined,
         }),
       });
-      if (!res.ok) throw new Error('Error al guardar');
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? 'Error al guardar');
+      // La que se acaba de crear tiene que estar la próxima vez que se abra.
+      if (cambiaDeCuenta) refrescarCategorias();
       onSave(editingTransaction ? undefined : await res.json() as Transaction);
       onClose();
     } catch (err) {
@@ -268,7 +277,11 @@ export default function AddTransactionModal({
               <div className="relative">
                 <select
                   value={form.ledger_id}
-                  onChange={e => setForm(p => ({ ...p, ledger_id: e.target.value, category: '', subcategory: '' }))}
+                  // Uno ya anotado se lleva su categoría a la otra cuenta. En uno
+                  // nuevo se elige de la lista de la cuenta donde se anota.
+                  onChange={e => setForm(p => ({
+                    ...p, ledger_id: e.target.value, ...(editingTransaction ? {} : { category: '', subcategory: '' }),
+                  }))}
                   className="w-full bg-hundido border border-linea-fuerte rounded-lg pl-9 pr-8 py-2.5 text-tinta focus:outline-none focus:border-tinta-3 text-sm appearance-none"
                 >
                   {ledgers.map(l => (
@@ -351,7 +364,9 @@ export default function AddTransactionModal({
                 ? <CategoryIcon icon={elegida.icon} color={elegida.color} type={elegida.type} size="sm" />
                 : porAsignar
                   ? <CategoryIcon {...DIBUJO_POR_ASIGNAR} type={form.type} size="sm" />
-                  : <span className="w-8 h-8 flex-shrink-0" />}
+                  : form.category
+                    ? <CategoryIcon {...dibujoDe(form.category, form.type)} type={form.type} size="sm" />
+                    : <span className="w-8 h-8 flex-shrink-0" />}
               <span className={`flex-1 min-w-0 truncate ${form.category ? 'text-tinta' : 'text-tinta-2'}`}>
                 {form.category || 'Seleccionar categoría'}
               </span>
@@ -445,6 +460,10 @@ export default function AddTransactionModal({
                 {form.type === 'expense' ? 'Se descuenta del saldo igual' : 'Se suma al saldo igual'}, y
                 queda en la lista de por asignar hasta que lo edites y le pongas la categoría.
               </p>
+            )}
+
+            {avisoDeCategoria && !categoriasAbiertas && (
+              <p className="text-xs text-tinta-2 pt-1">{avisoDeCategoria}</p>
             )}
 
             {/* El segundo nivel, solo si la categoría elegida tiene. Chips y no
