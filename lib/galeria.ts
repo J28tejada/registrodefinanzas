@@ -13,7 +13,7 @@
  * que el comparador busca para recortar la captura.
  */
 import {
-  BudgetProgress, Card, CardBalance, CardPayment, Category, Transaction, TransactionType,
+  BudgetProgress, Card, CardBalance, CardPayment, Category, LedgerWithStats, Transaction, TransactionType,
 } from './types';
 import type {
   ClaseDeLinea, ContextoDeExtracto, ExtractoLeido, LineaDeExtracto, MovimientoCandidato,
@@ -450,8 +450,58 @@ export const EXTRACTO_HOJA: Pieza & { hoja: HojaDeLinea } = {
   })(),
 };
 
+/**
+ * Eligiendo varios para pasar de cuenta: la casilla en lugar de la papelera.
+ * A 560 y no a 361 por lo mismo que `MOVIMIENTOS_ANCHO`: acá se mide la casilla,
+ * no cómo envuelve cada motor la línea de datos.
+ */
+export const MOVIMIENTOS_ELIGIENDO: Pieza & { transactions: Transaction[]; elegidos: ReadonlySet<string> } = {
+  id: 'movimientos-eligiendo', titulo: 'Movimientos · eligiendo varios', ancho: 560,
+  transactions: MOVIMIENTOS[0].transactions, elegidos: new Set(['m1', 'm3']),
+};
+
+const cuenta = (id: string, name: string, campos: Partial<LedgerWithStats>): LedgerWithStats => ({
+  id, name, color: 'blue', type: 'business', description: '', created_at: '2026-01-01T00:00:00Z',
+  transactionCount: 0, balance: 0, role: 'owner', memberCount: 1, ...campos,
+});
+
+const delNegocio = (
+  id: string, name: string, type: TransactionType, parent_id: string | null = null,
+): Category => ({
+  id, ledger_id: 'taller', name, type, origen: 'app', parent_id, icon: null, color: null,
+  created_at: '2026-01-01T00:00:00Z',
+});
+
+/**
+ * La hoja para pasarlos, con todo lo que puede mostrar: gastos e ingresos en la
+ * misma tanda, uno que ya está allá, una categoría con subcategoría y una que
+ * no existe en la otra cuenta.
+ */
+export const PASE_HOJA: Pieza & {
+  movimientos: Transaction[]; cuentas: LedgerWithStats[]; destinoId: string; categorias: Category[];
+} = {
+  id: 'pase-hoja', titulo: 'Pasar a otra cuenta · la hoja', ancho: 361,
+  movimientos: [
+    mov('p1', { type: 'expense', amount: 1250, category: 'Suscripciones', ledger_id: 'personal' }),
+    mov('p2', { type: 'expense', amount: 600, category: 'Transporte', ledger_id: 'personal' }),
+    mov('p3', { type: 'income', amount: 8000, category: 'Freelance', ledger_id: 'personal' }),
+    mov('p4', { type: 'expense', amount: 300, category: 'Transporte', ledger_id: 'taller' }),
+  ],
+  cuentas: [
+    cuenta('taller', 'Taller', {}),
+    cuenta('casa', 'Casa', { type: 'personal', color: 'purple', memberCount: 2 }),
+  ],
+  destinoId: 'taller',
+  categorias: [
+    delNegocio('n1', 'Transporte', 'expense'),
+    delNegocio('n2', 'Equipo', 'expense'), delNegocio('n3', 'Software', 'expense', 'n2'),
+    delNegocio('n4', 'Ventas', 'income'),
+  ],
+};
+
 /** Todas las piezas, para que el comparador sepa qué recortar. */
 export const PIEZAS: Pieza[] = [
   ...RESUMENES, ...PRESUPUESTOS, ...ICONOS, ...MOVIMIENTOS, ...MOVIMIENTOS_ANCHO,
   ...ESTADOS_DE_CUENTA, ...DIAS_PARA_PAGAR, EXTRACTO_RESUMEN, ...EXTRACTO_SECCIONES, EXTRACTO_HOJA,
+  MOVIMIENTOS_ELIGIENDO, PASE_HOJA,
 ];

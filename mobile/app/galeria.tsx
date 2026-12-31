@@ -9,11 +9,13 @@ import LineaDeTiempoDeTarjeta from '../componentes/LineaDeTiempoDeTarjeta';
 import ResumenDeExtracto from '../componentes/ResumenDeExtracto';
 import RevisionDeExtracto from '../componentes/RevisionDeExtracto';
 import HojaDeLineaDeExtracto from '../componentes/HojaDeLineaDeExtracto';
+import { PanelDePase } from '../componentes/HojaDePase';
 import { ProveedorDeAjustes } from '../componentes/ContextoDeAjustes';
 import { ProveedorDeCategorias } from '../componentes/ContextoDeCategorias';
 import {
   CATEGORIAS_DEL_EXTRACTO, DIAS_PARA_PAGAR, ESTADOS_DE_CUENTA, EXTRACTO_HOJA, EXTRACTO_RESUMEN,
-  EXTRACTO_SECCIONES, ICONOS, MOVIMIENTOS, MOVIMIENTOS_ANCHO, PIEZAS, PRESUPUESTOS, RESUMENES,
+  EXTRACTO_SECCIONES, ICONOS, MOVIMIENTOS, MOVIMIENTOS_ANCHO, MOVIMIENTOS_ELIGIENDO, PASE_HOJA, PIEZAS,
+  PRESUPUESTOS, RESUMENES,
 } from '@compartido/galeria';
 import { makeFormatters } from '@compartido/format';
 import { DEFAULT_SETTINGS } from '@compartido/types';
@@ -107,6 +109,21 @@ export default function Galeria() {
             <HojaDeLineaDeExtracto
               hoja={EXTRACTO_HOJA.hoja} dinero={dinero} categorias={CATEGORIAS_DEL_EXTRACTO}
               onCambio={nada} onCerrar={nada} enLinea
+            />
+          </Pieza>
+
+          <Pieza id={MOVIMIENTOS_ELIGIENDO.id} titulo={MOVIMIENTOS_ELIGIENDO.titulo} ancho={MOVIMIENTOS_ELIGIENDO.ancho}>
+            <ListaDeMovimientos
+              transactions={MOVIMIENTOS_ELIGIENDO.transactions} elegidos={MOVIMIENTOS_ELIGIENDO.elegidos}
+              onAlternar={nada} onEdit={nada} onDelete={nada}
+            />
+          </Pieza>
+
+          <Pieza id={PASE_HOJA.id} titulo={PASE_HOJA.titulo} ancho={PASE_HOJA.ancho}>
+            <PanelDePase
+              movimientos={PASE_HOJA.movimientos} cuentas={PASE_HOJA.cuentas} destinoId={PASE_HOJA.destinoId}
+              categorias={PASE_HOJA.categorias} cargando={false} elegidas={{}} dinero={fmt.money}
+              pasando={false} error="" onDestino={nada} onElegir={nada} onPasar={nada} onCerrar={nada} enLinea
             />
           </Pieza>
 

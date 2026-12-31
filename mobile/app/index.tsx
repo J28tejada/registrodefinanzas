@@ -28,7 +28,7 @@ import { useColores } from '../lib/colores';
 /** El gemelo de app/page.tsx. */
 export default function Tablero() {
   const paleta = useColores();
-  const { currentLedger, refreshLedgers, transactionVersion, setGlobalAddOpen } = useCuenta();
+  const { currentLedger, refreshLedgers, transactionVersion, setGlobalAddOpen, abrirMovimiento } = useCuenta();
   const { session } = useSesion();
   const { settings } = useAjustes();
   const fmt = useFormatters();
@@ -307,7 +307,7 @@ export default function Tablero() {
         <ListaDeMovimientos
           transactions={visibles}
           loading={cargando}
-          onEdit={() => setGlobalAddOpen(true)}
+          onEdit={abrirMovimiento}
           onDelete={borrar}
         />
       </View>

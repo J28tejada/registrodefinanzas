@@ -56,8 +56,12 @@ import {
   ConsultaDeContexto, esUuid, leerConsultaDeContexto, leerPedidoDeImportacion,
 } from './extractos-campos';
 import type { MovimientoDeCorreo } from './correos/leer';
-import { posibleRepetido, type CorreoGuardado, type CorreoPorConfirmar } from './correos/sugerir';
+import { cuentasMasUsadas, posibleRepetido, type CorreoGuardado, type CorreoPorConfirmar } from './correos/sugerir';
 import type { CambioDeCorreo } from './correos-campos';
+import {
+  avisoDeCorte, categoriaAlPasar, leerPedidoDePase, leerPedidoDeVuelta,
+  type LugarAnterior, type PedidoDePase, type PedidoDeVuelta, type ResultadoDePase, type ResultadoDeVuelta,
+} from './pasar-de-cuenta';
 import {
   AJUSTES_DE_PUSH_POR_DEFECTO, type AjustesDePush, type SuscripcionDePush,
 } from './notificaciones-campos';
@@ -692,6 +696,190 @@ export async function updateTransaction(
     .from('transactions').update(campos).eq('id', id).select().maybeSingle();
   if (error) fallar('No se pudo actualizar el movimiento', error);
   return data ? rowToTransaction(data) : null;
+}
+
+/**
+ * Cuántos ids van en una consulta. Viajan en la dirección, y con unos cientos
+ * de uuid el servidor la rechaza por larga.
+ */
+const IDS_POR_CONSULTA = 100;
+
+function enTandas<T>(lista: T[]): T[][] {
+  const tandas: T[][] = [];
+  for (let i = 0; i < lista.length; i += IDS_POR_CONSULTA) tandas.push(lista.slice(i, i + IDS_POR_CONSULTA));
+  return tandas;
+}
+
+/**
+ * De estos ids, los movimientos que el usuario puede cambiar: los de sus
+ * cuentas, y los suyos sin cuenta. Los demás no vienen, sin decir por qué.
+ */
+async function movimientosPorId(db: Db, ids: string[], cuentas: Set<string>): Promise<Transaction[]> {
+  const paginas = await Promise.all(enTandas(ids).map(tanda =>
+    db.supabase.from('transactions').select('*').in('id', tanda)));
+  return paginas.flatMap(({ data, error }) => {
+    if (error) fallar('No se pudieron leer los movimientos', error);
+    return ((data ?? []) as Record<string, unknown>[]).map(rowToTransaction);
+  }).filter(m => (m.ledger_id ? cuentas.has(m.ledger_id) : m.author_id === db.userId));
+}
+
+/** Un mismo cambio para varios movimientos. */
+interface CambioDeLugar {
+  campos: Record<string, unknown>;
+  ids: string[];
+}
+
+/** Junta los que quedan igual, para cambiarlos de una vez y no de a uno. */
+function agruparPorCambio(cambios: { id: string; campos: Record<string, unknown> }[]): CambioDeLugar[] {
+  const grupos = new Map<string, CambioDeLugar>();
+  for (const { id, campos } of cambios) {
+    const clave = JSON.stringify(campos);
+    const grupo = grupos.get(clave);
+    if (grupo) grupo.ids.push(id);
+    else grupos.set(clave, { campos, ids: [id] });
+  }
+  return [...grupos.values()];
+}
+
+/**
+ * Aplica los cambios tanda por tanda y devuelve los ids que sí cambiaron.
+ *
+ * Si una tanda falla se corta ahí. Lo ya cambiado no se deshace solo: cada
+ * tanda deja a sus movimientos enteros en una cuenta o en la otra, nunca a
+ * medias, y quien llama le dice a la persona cuántos faltaron. Solo si no
+ * cambió ninguno el fallo sube tal cual.
+ */
+async function cambiarDeLugar(db: Db, cambios: CambioDeLugar[], soloEn?: string): Promise<Set<string>> {
+  const hechos = new Set<string>();
+  for (const { campos, ids } of cambios) {
+    for (const tanda of enTandas(ids)) {
+      let q = db.supabase.from('transactions').update(campos).in('id', tanda);
+      if (soloEn) q = q.eq('ledger_id', soloEn);
+      const { data, error } = await q.select('id');
+      if (error) {
+        if (hechos.size === 0) fallar('No se pudieron cambiar de cuenta', error);
+        return hechos;
+      }
+      for (const f of (data ?? []) as { id: string }[]) hechos.add(f.id);
+    }
+  }
+  return hechos;
+}
+
+/**
+ * Pasa movimientos ya anotados a otra cuenta del usuario.
+ *
+ * Es el mismo movimiento: cambia de cuenta, de ámbito (lo decide la cuenta) y,
+ * si hace falta, de categoría. La fecha, la hora, el monto, el tipo, la
+ * tarjeta, la descripción y el origen no se tocan, así que el aviso del correo
+ * o la línea del banco que lo anotó lo sigue reconociendo. Los saldos, el mes y
+ * los presupuestos de las dos cuentas se calculan de los movimientos: no hay
+ * nada más que actualizar.
+ *
+ * Primero se revisa todo y después se escribe: si un movimiento ya no está, o
+ * la categoría elegida no existe allá, no se pasa ninguno.
+ *
+ * El acceso se comprueba acá y también en RLS: el teléfono llama directo, y con
+ * la service role RLS no filtra.
+ */
+export async function pasarDeCuenta(
+  db: Db, pedido: PedidoDePase,
+): Promise<({ ok: true } & ResultadoDePase) | { ok: false; error: string }> {
+  const leido = leerPedidoDePase(pedido as unknown as Record<string, unknown>);
+  if (!leido.ok) return leido;
+  const { ids, ledger_id, categorias } = leido.pedido;
+
+  const cuentas = new Set(await misCuentas(db));
+  const destino = cuentas.has(ledger_id) ? await getLedgerById(db, ledger_id) : null;
+  if (!destino) return { ok: false, error: 'No tenés acceso a esa cuenta.' };
+
+  const [movimientos, delDestino] = await Promise.all([
+    movimientosPorId(db, ids, cuentas), getCategories(db, destino.id),
+  ]);
+  if (movimientos.length !== ids.length) {
+    return { ok: false, error: 'Algunos de esos movimientos ya no están. Recargá la lista y elegilos de nuevo.' };
+  }
+  const aPasar = movimientos.filter(m => m.ledger_id !== destino.id);
+  if (aPasar.length === 0) return { ok: false, error: `Ya están en ${destino.name}.` };
+
+  // En una cuenta compartida hay movimientos de otra persona. Llevárselos a una
+  // cuenta donde ella no está se los sacaría de la vista sin avisarle.
+  const autores = [...new Set(aPasar.map(m => m.author_id).filter(a => a && a !== db.userId))] as string[];
+  if (autores.length > 0) {
+    const { data, error } = await db.supabase
+      .from('ledger_members').select('user_id').eq('ledger_id', destino.id).in('user_id', autores);
+    if (error) fallar('No se pudo verificar el acceso a la cuenta', error);
+    if (new Set((data ?? []).map(m => m.user_id as string)).size < autores.length) {
+      return { ok: false, error: `Hay movimientos que anotó otra persona y que no podría ver en ${destino.name}. Sacalos de la selección.` };
+    }
+  }
+
+  const cambios: { id: string; campos: { ledger_id: string; scope: string; category: string; subcategory: string | null } }[] = [];
+  for (const m of aPasar) {
+    const categoria = categoriaAlPasar(m, categorias[m.type], delDestino);
+    if (!categoria) return { ok: false, error: `Esa categoría no existe en ${destino.name}. Elegí otra.` };
+    cambios.push({ id: m.id, campos: { ledger_id: destino.id, scope: destino.type, ...categoria } });
+  }
+
+  const hechos = await cambiarDeLugar(db, agruparPorCambio(cambios));
+  return {
+    ok: true,
+    pasados: hechos.size,
+    porAsignar: cambios.filter(c => hechos.has(c.id) && esPorAsignar(c.campos.category)).length,
+    anteriores: aPasar.filter(m => hechos.has(m.id)).map(m => ({
+      id: m.id, ledger_id: m.ledger_id, category: m.category, subcategory: m.subcategory ?? null,
+    } satisfies LugarAnterior)),
+    aviso: hechos.size < aPasar.length ? avisoDeCorte(hechos.size, aPasar.length) : '',
+  };
+}
+
+/**
+ * Deshace un pase: cada movimiento vuelve a su cuenta con la categoría que tenía.
+ *
+ * Solo los que siguen en la cuenta a la que se pasaron: uno que después se
+ * borró o se llevó a otra parte ya lo decidió alguien, y no se pisa.
+ */
+export async function devolverDeCuenta(
+  db: Db, pedido: PedidoDeVuelta,
+): Promise<({ ok: true } & ResultadoDeVuelta) | { ok: false; error: string }> {
+  const leido = leerPedidoDeVuelta(pedido as unknown as Record<string, unknown>);
+  if (!leido.ok) return leido;
+  const { ledger_id, anteriores } = leido.pedido;
+
+  const cuentas = new Set(await misCuentas(db));
+  if (!cuentas.has(ledger_id) || anteriores.some(a => a.ledger_id !== null && !cuentas.has(a.ledger_id))) {
+    return { ok: false, error: 'No tenés acceso a esa cuenta.' };
+  }
+
+  const ids = [...new Set(anteriores.map(a => a.ledger_id).filter(Boolean))] as string[];
+  const { data: filas, error } = await db.supabase.from('ledgers').select('id, type').in('id', ids);
+  if (error) fallar('No se pudieron leer las cuentas', error);
+  const ambito = new Map((filas ?? []).map(f => [f.id as string, f.type as string]));
+
+  const enSuLugar = (await movimientosPorId(db, anteriores.map(a => a.id), cuentas))
+    .filter(m => m.ledger_id === ledger_id);
+  const siguen = new Map(enSuLugar.map(m => [m.id, m]));
+  const cambios = anteriores.flatMap(a => {
+    const m = siguen.get(a.id);
+    if (!m) return [];
+    return [{
+      id: a.id,
+      campos: {
+        ledger_id: a.ledger_id,
+        scope: (a.ledger_id && ambito.get(a.ledger_id)) || m.scope,
+        category: a.category,
+        subcategory: a.subcategory,
+      },
+    }];
+  });
+  if (cambios.length === 0) return { ok: false, error: 'Esos movimientos ya no están en esa cuenta.' };
+
+  const hechos = await cambiarDeLugar(db, agruparPorCambio(cambios), ledger_id);
+  return {
+    ok: true,
+    devueltos: hechos.size,
+    aviso: hechos.size < cambios.length ? avisoDeCorte(hechos.size, cambios.length) : '',
+  };
 }
 
 export async function deleteTransaction(db: Db, id: string): Promise<boolean> {
@@ -1681,29 +1869,38 @@ export async function guardarCorreosLeidos(
   return ((data ?? []) as Record<string, unknown>[]).map(filaACorreo);
 }
 
+/** Cuántos avisos anotados se miran para saber en qué cuenta se anotan los próximos. */
+const AVISOS_PARA_ELEGIR_CUENTA = 30;
+
 /**
  * La cuenta donde caen los avisos que se anotan solos.
  *
- * Primero, la del último aviso que la persona anotó: si los confirmaba en
- * "Personal", siguen yendo a "Personal" aunque tenga cinco cuentas. Si todavía
- * no anotó ninguno, la cuenta personal suya más vieja, que es la que la app le
- * creó al entrar. Una compartida no: ahí lo ven otros, y eso lo decide la
- * persona. Sin ninguna de las dos, null, y los avisos esperan como siempre.
+ * Primero, donde está la mayoría de los últimos avisos anotados: si los
+ * confirmaba en "Personal", siguen yendo a "Personal" aunque tenga cinco
+ * cuentas. La mayoría y no el último: los movimientos se pueden pasar de cuenta,
+ * y con el último solo, pasar uno al negocio mandaba al negocio todo lo que
+ * llegara después.
+ *
+ * Si todavía no anotó ninguno, la cuenta personal suya más vieja, que es la que
+ * la app le creó al entrar. Una compartida no: ahí lo ven otros, y eso lo decide
+ * la persona. Sin ninguna de las dos, null, y los avisos esperan como siempre.
  */
 export async function cuentaDelCorreo(db: Db): Promise<Ledger | null> {
-  const { data: ultimo, error } = await db.supabase
+  const { data: ultimos, error } = await db.supabase
     .from('email_movimientos')
     .select('created_at, transactions(ledger_id)')
     .eq('user_id', db.userId).eq('estado', 'anotado').not('transaction_id', 'is', null)
     .order('created_at', { ascending: false })
-    .limit(1);
-  if (error && !faltaLaTabla(error, 'email_movimientos')) fallar('No se pudo leer el último aviso anotado', error);
-  const fila = (ultimo ?? [])[0] as Record<string, unknown> | undefined;
-  const tx = (Array.isArray(fila?.transactions) ? fila?.transactions[0] : fila?.transactions) as
-    { ledger_id?: string | null } | null | undefined;
-  if (tx?.ledger_id) {
+    .limit(AVISOS_PARA_ELEGIR_CUENTA);
+  if (error && !faltaLaTabla(error, 'email_movimientos')) fallar('No se pudieron leer los últimos avisos anotados', error);
+  const deCadaUno = ((ultimos ?? []) as Record<string, unknown>[]).map(f => {
+    const tx = (Array.isArray(f.transactions) ? f.transactions[0] : f.transactions) as
+      { ledger_id?: string | null } | null | undefined;
+    return tx?.ledger_id ?? null;
+  });
+  for (const id of cuentasMasUsadas(deCadaUno)) {
     // getLedgerById comprueba el acceso: si ya no es miembro, se busca otra.
-    const cuenta = await getLedgerById(db, tx.ledger_id);
+    const cuenta = await getLedgerById(db, id);
     if (cuenta) return cuenta;
   }
 

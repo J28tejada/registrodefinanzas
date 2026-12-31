@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Plus, Search, CalendarDays, X, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Search, CalendarDays, X, Loader2, ChevronLeft, ChevronRight, ListChecks } from 'lucide-react';
 import TransactionList from '@/components/TransactionList';
 import AddTransactionModal from '@/components/AddTransactionModal';
+import MoveToLedgerSheet from '@/components/MoveToLedgerSheet';
 import { useLedger } from '@/components/LedgerContext';
 import { useFormatters } from '@/components/SettingsContext';
 import { Transaction, TransactionType } from '@/lib/types';
@@ -12,6 +13,9 @@ import {
   ORDENES, OrdenDeMovimientos, Periodo, fechasDelPeriodo, inicioDeMes, moverMes,
   ordenValido, ordenarMovimientos, periodoInicial, textoDelRango,
 } from '@/lib/movimientos-filtros';
+import {
+  PASE, PedidoDeVuelta, ResultadoDeVuelta, textoDeDevueltos, textoDeElegidos, textoDePasados,
+} from '@/lib/pasar-de-cuenta';
 
 const TYPE_TABS: { value: TransactionType | ''; label: string }[] = [
   { value: '', label: 'Todos' },
@@ -54,6 +58,15 @@ function TransactionsInner() {
   const [showFilters, setShowFilters] = useState(false);
   const [paramsLoaded, setParamsLoaded] = useState(false);
 
+  // Los elegidos para pasar de cuenta; null = no se está eligiendo. Se guarda el
+  // movimiento y no solo el id: se puede buscar "hosting", elegirlos, buscar
+  // otra cosa y seguir eligiendo, y los primeros ya no están en la lista.
+  const [elegidos, setElegidos] = useState<Map<string, Transaction> | null>(null);
+  const [hojaAbierta, setHojaAbierta] = useState(false);
+  /** El cartel de lo último que se pasó, con lo que hace falta para deshacerlo. */
+  const [pase, setPase] = useState<{ texto: string; vuelta: PedidoDeVuelta | null } | null>(null);
+  const [deshaciendo, setDeshaciendo] = useState(false);
+
   // Load URL params once on mount
   useEffect(() => {
     const cat = searchParams.get('category') ?? '';
@@ -73,8 +86,16 @@ function TransactionsInner() {
 
   const { desde: startDate, hasta: endDate } = fechasDelPeriodo(periodo);
 
+  // De qué filtros es la lista que se ve. Al escribir en el buscador la vieja
+  // sigue ahí un momento, y "Elegir todos" no puede agarrar esa.
+  const filtros = [currentLedger?.id, search, typeFilter, categoryFilter, startDate, endDate].join('|');
+  const [filtrosCargados, setFiltrosCargados] = useState('');
+  // La última consulta pedida: una anterior que llega tarde no pisa a la nueva.
+  const ultimaCarga = useRef(0);
+
   const load = useCallback(async () => {
     if (!paramsLoaded) return;
+    const esta = ++ultimaCarga.current;
     setLoading(true);
     const params = new URLSearchParams();
     if (currentLedger) params.set('ledger_id', currentLedger.id);
@@ -87,6 +108,8 @@ function TransactionsInner() {
     try {
       const res = await fetch(`/api/transactions?${params}`);
       const data = await res.json();
+      if (esta !== ultimaCarga.current) return;
+      setFiltrosCargados(filtros);
       if (!res.ok || data.error) {
         // El motivo real: un mensaje genérico no dice qué hay que arreglar.
         setError(data.error ?? 'No se pudieron cargar las transacciones.');
@@ -96,12 +119,13 @@ function TransactionsInner() {
         setTransactions(Array.isArray(data) ? data : []);
       }
     } catch (err) {
+      if (esta !== ultimaCarga.current) return;
       setError(err instanceof Error ? err.message : 'Error al cargar los datos.');
       setTransactions([]);
     } finally {
-      setLoading(false);
+      if (esta === ultimaCarga.current) setLoading(false);
     }
-  }, [search, typeFilter, categoryFilter, startDate, endDate, currentLedger, paramsLoaded, transactionVersion]);
+  }, [search, typeFilter, categoryFilter, startDate, endDate, currentLedger, paramsLoaded, transactionVersion, filtros]);
 
   useEffect(() => {
     const timeout = setTimeout(load, 300);
@@ -116,6 +140,36 @@ function TransactionsInner() {
   };
 
   const handleSave = () => { load(); refreshLedgers(); };
+
+  // Lo elegido en una cuenta no sigue elegido al mirar otra.
+  const cuentaId = currentLedger?.id ?? '';
+  useEffect(() => { setElegidos(null); setPase(null); }, [cuentaId]);
+
+  const alternar = (tx: Transaction) => setElegidos(antes => {
+    const ahora = new Map(antes ?? []);
+    if (!ahora.delete(tx.id)) ahora.set(tx.id, tx);
+    return ahora;
+  });
+
+  const deshacer = async (vuelta: PedidoDeVuelta) => {
+    setDeshaciendo(true);
+    try {
+      const res = await fetch('/api/transactions/pasar/deshacer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(vuelta),
+      });
+      const datos = await res.json();
+      // Con el error a la vista el botón sigue: se puede volver a intentar.
+      if (!res.ok) { setPase({ texto: datos.error ?? PASE.falloAlDeshacer, vuelta }); return; }
+      setPase({ texto: textoDeDevueltos(datos as ResultadoDeVuelta), vuelta: null });
+      handleSave();
+    } catch {
+      setPase({ texto: PASE.falloAlDeshacer, vuelta });
+    } finally {
+      setDeshaciendo(false);
+    }
+  };
 
   // Tocar una fecha pasa a rango a medida, arrancando de lo que se estaba viendo.
   const cambiarDesde = (v: string) => setPeriodo({ modo: 'rango', desde: v, hasta: endDate });
@@ -136,6 +190,13 @@ function TransactionsInner() {
   // El orden se hace acá y no en la base: es la misma lista del periodo,
   // solo dada vuelta, y cambiarlo no tiene por qué volver a pedirla.
   const visibles = ordenarMovimientos(transactions, orden);
+
+  const fueraDeVista = elegidos
+    ? [...elegidos.keys()].filter(id => !transactions.some(tx => tx.id === id)).length : 0;
+  const listaAlDia = !loading && filtrosCargados === filtros;
+  const todosElegidos = !!elegidos && visibles.length > 0 && visibles.every(tx => elegidos.has(tx.id));
+  const elegirTodos = () => setElegidos(antes =>
+    todosElegidos ? new Map() : new Map([...(antes ?? []), ...visibles.map(tx => [tx.id, tx] as const)]));
 
   return (
     <div className="max-w-4xl mx-auto space-y-5 pt-14 md:pt-0">
@@ -178,7 +239,7 @@ function TransactionsInner() {
 
       {/* El periodo, siempre a la vista: se sabe de qué fechas es la lista sin
           abrir nada. Un mes se recorre con las flechas, como en el tablero. */}
-      <div className="flex items-center gap-1 min-h-7">
+      <div className="flex flex-wrap items-center gap-1 min-h-7">
         {periodo.modo === 'mes' ? (
           <>
             <button
@@ -217,7 +278,40 @@ function TransactionsInner() {
             </button>
           </>
         )}
+        {/* Con texto y no solo el ícono: nadie adivina que ahí se pasan de cuenta. */}
+        {(transactions.length > 0 || elegidos) && (
+          <button
+            onClick={() => { setElegidos(antes => (antes ? null : new Map())); setPase(null); }}
+            className="ml-auto flex items-center gap-1.5 text-xs font-medium text-tinta hover:text-tinta-2 transition-colors"
+          >
+            <ListChecks className="w-3.5 h-3.5" />
+            {elegidos ? PASE.dejarDeElegir : PASE.elegirVarios}
+          </button>
+        )}
       </div>
+
+      {/* Lo que se acaba de pasar. Queda hasta cerrarlo o cambiar de cuenta. */}
+      {pase && (
+        <div className="bg-hundido border border-linea rounded-xl px-4 py-3 flex items-start gap-3">
+          <p className="flex-1 min-w-0 text-sm text-tinta">{pase.texto}</p>
+          {pase.vuelta && (
+            <button
+              onClick={() => { if (pase.vuelta) deshacer(pase.vuelta); }}
+              disabled={deshaciendo}
+              className="text-sm font-medium text-tinta underline underline-offset-2 hover:text-tinta-2 disabled:opacity-50 transition-colors flex-shrink-0"
+            >
+              {deshaciendo ? PASE.deshaciendo : PASE.deshacer}
+            </button>
+          )}
+          <button
+            onClick={() => setPase(null)}
+            aria-label={PASE.cerrar}
+            className="p-0.5 text-tinta-2 hover:text-tinta transition-colors flex-shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Tipo, orden y buscador */}
       <div className="space-y-2">
@@ -319,7 +413,52 @@ function TransactionsInner() {
         loading={loading}
         onEdit={tx => { setEditing(tx); setModalOpen(true); }}
         onDelete={handleDelete}
+        elegidos={elegidos ? new Set(elegidos.keys()) : null}
+        onAlternar={alternar}
       />
+
+      {elegidos && (
+        <>
+          {/* El lugar que tapa la barra, para llegar a la última fila. */}
+          <div className="h-16 md:hidden" />
+          <div className="fixed left-3 right-3 bottom-sobre-barra md:sticky md:left-auto md:right-auto md:bottom-4 z-20 vidrio border border-t-borde-luz border-linea rounded-2xl px-4 py-2.5 flex items-center gap-3">
+            <p className="flex-1 min-w-0 text-xs sm:text-sm text-tinta leading-tight">
+              {textoDeElegidos(elegidos.size, fueraDeVista)}
+            </p>
+            <button
+              onClick={elegirTodos}
+              disabled={!listaAlDia || visibles.length === 0}
+              className="text-xs sm:text-sm font-medium text-tinta-2 hover:text-tinta disabled:opacity-50 transition-colors flex-shrink-0"
+            >
+              {todosElegidos ? PASE.ninguno : PASE.todos}
+            </button>
+            <button
+              onClick={() => setHojaAbierta(true)}
+              disabled={elegidos.size === 0}
+              className="px-4 py-2 bg-primario hover:bg-primario/85 disabled:opacity-50 text-sobre-primario rounded-lg text-sm font-medium transition-colors flex-shrink-0"
+              aria-label={PASE.boton}
+            >
+              {PASE.pasar}
+            </button>
+          </div>
+        </>
+      )}
+
+      {hojaAbierta && elegidos && (
+        <MoveToLedgerSheet
+          movimientos={[...elegidos.values()]}
+          onCerrar={() => setHojaAbierta(false)}
+          onPasados={(r, destino) => {
+            setHojaAbierta(false);
+            setElegidos(null);
+            setPase({
+              texto: textoDePasados(r, destino.name),
+              vuelta: { ledger_id: destino.id, anteriores: r.anteriores },
+            });
+            handleSave();
+          }}
+        />
+      )}
 
       <AddTransactionModal
         isOpen={modalOpen}

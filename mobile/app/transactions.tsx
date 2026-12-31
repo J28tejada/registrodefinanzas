@@ -1,22 +1,28 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, TextInput, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { CalendarDays, ChevronLeft, ChevronRight, Plus, Search, X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CalendarDays, ChevronLeft, ChevronRight, ListChecks, Plus, Search, X } from 'lucide-react-native';
 import Texto from '../componentes/Texto';
 import Pantalla from '../componentes/Pantalla';
 import ListaDeMovimientos from '../componentes/ListaDeMovimientos';
+import HojaDePase from '../componentes/HojaDePase';
+import Vidrio from '../componentes/Vidrio';
 import CampoDeFecha from '../componentes/CampoDeFecha';
 import { useCuenta } from '../componentes/ContextoDeCuenta';
 import { useSesion } from '../componentes/ContextoDeSesion';
 import { useFormatters } from '../componentes/ContextoDeAjustes';
 import { db } from '../lib/datos';
-import { deleteTransaction, getAllTransactions } from '@compartido/db';
+import { deleteTransaction, devolverDeCuenta, getAllTransactions } from '@compartido/db';
 import { Transaction, TransactionFilters, TransactionType } from '@compartido/types';
 import { useColores } from '../lib/colores';
 import {
   ORDENES, OrdenDeMovimientos, Periodo, fechasDelPeriodo, inicioDeMes, moverMes,
   ordenValido, ordenarMovimientos, periodoInicial, textoDelRango,
 } from '@compartido/movimientos-filtros';
+import {
+  PASE, PedidoDeVuelta, textoDeDevueltos, textoDeElegidos, textoDePasados,
+} from '@compartido/pasar-de-cuenta';
 
 const PESTANAS: { value: TransactionType | ''; label: string }[] = [
   { value: '', label: 'Todos' },
@@ -27,7 +33,8 @@ const PESTANAS: { value: TransactionType | ''; label: string }[] = [
 /** El gemelo de app/transactions/page.tsx. */
 export default function Movimientos() {
   const paleta = useColores();
-  const { currentLedger, refreshLedgers, transactionVersion, setGlobalAddOpen } = useCuenta();
+  const insets = useSafeAreaInsets();
+  const { currentLedger, refreshLedgers, transactionVersion, setGlobalAddOpen, abrirMovimiento } = useCuenta();
   const { session } = useSesion();
   const fmt = useFormatters();
   const usuario = session?.user?.id;
@@ -59,8 +66,25 @@ export default function Movimientos() {
   );
   const { desde, hasta } = fechasDelPeriodo(periodo);
 
+  // Los elegidos para pasar de cuenta; null = no se está eligiendo. Se guarda el
+  // movimiento y no solo el id: se puede buscar "hosting", elegirlos, buscar
+  // otra cosa y seguir eligiendo, y los primeros ya no están en la lista.
+  const [elegidos, setElegidos] = useState<Map<string, Transaction> | null>(null);
+  const [hojaAbierta, setHojaAbierta] = useState(false);
+  /** El cartel de lo último que se pasó, con lo que hace falta para deshacerlo. */
+  const [pase, setPase] = useState<{ texto: string; vuelta: PedidoDeVuelta | null } | null>(null);
+  const [deshaciendo, setDeshaciendo] = useState(false);
+
+  // De qué filtros es la lista que se ve. Al escribir en el buscador la vieja
+  // sigue ahí un momento, y "Elegir todos" no puede agarrar esa.
+  const clave = [currentLedger?.id, busqueda, tipo, categoria, desde, hasta].join('|');
+  const [claveCargada, setClaveCargada] = useState('');
+  // La última consulta pedida: una anterior que llega tarde no pisa a la nueva.
+  const ultimaCarga = useRef(0);
+
   const cargar = useCallback(async () => {
     if (!usuario) return;
+    const esta = ++ultimaCarga.current;
     setCargando(true);
     setError(null);
     const filtros: TransactionFilters = {};
@@ -71,13 +95,17 @@ export default function Movimientos() {
     if (desde) filtros.startDate = desde;
     if (hasta) filtros.endDate = hasta;
     try {
-      setMovimientos(await getAllTransactions(db(usuario), filtros));
+      const lista = await getAllTransactions(db(usuario), filtros);
+      if (esta !== ultimaCarga.current) return;
+      setMovimientos(lista);
+      setClaveCargada(clave);
     } catch (err) {
+      if (esta !== ultimaCarga.current) return;
       setError(err instanceof Error ? err.message : 'Error al cargar los movimientos.');
     } finally {
-      setCargando(false);
+      if (esta === ultimaCarga.current) setCargando(false);
     }
-  }, [usuario, currentLedger, busqueda, tipo, categoria, desde, hasta]);
+  }, [usuario, currentLedger, busqueda, tipo, categoria, desde, hasta, clave]);
 
   // Con un respiro: escribir en el buscador no dispara una consulta por tecla.
   useEffect(() => {
@@ -98,6 +126,33 @@ export default function Movimientos() {
         },
       },
     ]);
+  };
+
+  // Lo elegido en una cuenta no sigue elegido al mirar otra.
+  const cuentaId = currentLedger?.id ?? '';
+  useEffect(() => { setElegidos(null); setPase(null); }, [cuentaId]);
+
+  const alternar = (tx: Transaction) => setElegidos(antes => {
+    const ahora = new Map(antes ?? []);
+    if (!ahora.delete(tx.id)) ahora.set(tx.id, tx);
+    return ahora;
+  });
+
+  const deshacer = async (vuelta: PedidoDeVuelta) => {
+    if (!usuario) return;
+    setDeshaciendo(true);
+    try {
+      const r = await devolverDeCuenta(db(usuario), vuelta);
+      // Con el error a la vista el botón sigue: se puede volver a intentar.
+      if (!r.ok) { setPase({ texto: r.error, vuelta }); return; }
+      setPase({ texto: textoDeDevueltos(r), vuelta: null });
+      cargar();
+      refreshLedgers();
+    } catch {
+      setPase({ texto: PASE.falloAlDeshacer, vuelta });
+    } finally {
+      setDeshaciendo(false);
+    }
   };
 
   // Tocar una fecha pasa a rango a medida, arrancando de lo que se estaba viendo.
@@ -121,7 +176,16 @@ export default function Movimientos() {
   // solo dada vuelta, y cambiarlo no tiene por qué volver a pedirla.
   const visibles = ordenarMovimientos(movimientos, orden);
 
+  const fueraDeVista = elegidos
+    ? [...elegidos.keys()].filter(id => !movimientos.some(tx => tx.id === id)).length : 0;
+  const listaAlDia = !cargando && claveCargada === clave;
+  const todosElegidos = !!elegidos && visibles.length > 0 && visibles.every(tx => elegidos.has(tx.id));
+  const elegirTodos = () => setElegidos(antes =>
+    todosElegidos ? new Map() : new Map([...(antes ?? []), ...visibles.map(tx => [tx.id, tx] as const)]));
+  const sinTodos = !listaAlDia || visibles.length === 0;
+
   return (
+    <View className="flex-1">
     <Pantalla className="gap-5">
       <View className="flex-row items-center justify-between">
         <View className="flex-1">
@@ -158,7 +222,7 @@ export default function Movimientos() {
 
       {/* El periodo, siempre a la vista: se sabe de qué fechas es la lista sin
           abrir nada. Un mes se recorre con las flechas, como en el tablero. */}
-      <View className="flex-row items-center gap-1 min-h-7">
+      <View className="flex-row flex-wrap items-center gap-1 min-h-7">
         {periodo.modo === 'mes' ? (
           <>
             <Pressable onPress={() => moverPeriodo(-1)} className="p-0.5">
@@ -185,7 +249,40 @@ export default function Movimientos() {
             </Pressable>
           </>
         )}
+        {/* Con texto y no solo el ícono: nadie adivina que ahí se pasan de cuenta. */}
+        {movimientos.length > 0 || elegidos ? (
+          <Pressable
+            onPress={() => { setElegidos(antes => (antes ? null : new Map())); setPase(null); }}
+            className="ml-auto flex-row items-center gap-1.5"
+          >
+            <ListChecks size={14} color={paleta.tinta} />
+            <Texto className="text-xs font-medium text-tinta">
+              {elegidos ? PASE.dejarDeElegir : PASE.elegirVarios}
+            </Texto>
+          </Pressable>
+        ) : null}
       </View>
+
+      {/* Lo que se acaba de pasar. Queda hasta cerrarlo o cambiar de cuenta. */}
+      {pase ? (
+        <View className="bg-hundido border border-linea rounded-xl px-4 py-3 flex-row items-start gap-3">
+          <Texto className="flex-1 text-sm text-tinta">{pase.texto}</Texto>
+          {pase.vuelta ? (
+            <Pressable
+              onPress={() => { if (pase.vuelta) deshacer(pase.vuelta); }}
+              disabled={deshaciendo}
+              style={deshaciendo ? { opacity: 0.5 } : undefined}
+            >
+              <Texto className="text-sm font-medium text-tinta underline">
+                {deshaciendo ? PASE.deshaciendo : PASE.deshacer}
+              </Texto>
+            </Pressable>
+          ) : null}
+          <Pressable onPress={() => setPase(null)} accessibilityLabel={PASE.cerrar} hitSlop={8} className="p-0.5">
+            <X size={16} color={paleta.tinta2} />
+          </Pressable>
+        </View>
+      ) : null}
 
       {/* Tipo, orden y buscador. En la web el tipo y el orden van uno al lado
           del otro a partir de `sm:`, que en un teléfono no aplica: van apilados. */}
@@ -269,10 +366,58 @@ export default function Movimientos() {
       <ListaDeMovimientos
         transactions={visibles}
         loading={cargando}
-        onEdit={() => setGlobalAddOpen(true)}
+        onEdit={abrirMovimiento}
         onDelete={borrar}
+        elegidos={elegidos ? new Set(elegidos.keys()) : null}
+        onAlternar={alternar}
       />
+
+      {/* El lugar que tapa la barra, para llegar a la última fila. */}
+      {elegidos ? <View className="h-16" /> : null}
     </Pantalla>
+
+    {/* Fuera del ScrollView: se queda quieta encima de la barra de abajo, que
+        mide 62px, con 8 de aire. Es el `bottom-sobre-barra` de la web. */}
+    {elegidos ? (
+      <Vidrio
+        className="absolute left-3 right-3 border border-t-borde-luz border-linea rounded-2xl z-20 px-4 py-2.5 flex-row items-center gap-3"
+        style={{ bottom: Math.max(insets.bottom, 12) + 70 }}
+      >
+        <Texto className="flex-1 text-xs text-tinta leading-tight">
+          {textoDeElegidos(elegidos.size, fueraDeVista)}
+        </Texto>
+        <Pressable onPress={elegirTodos} disabled={sinTodos} style={sinTodos ? { opacity: 0.5 } : undefined}>
+          <Texto className="text-xs font-medium text-tinta-2">{todosElegidos ? PASE.ninguno : PASE.todos}</Texto>
+        </Pressable>
+        <Pressable
+          onPress={() => setHojaAbierta(true)}
+          disabled={elegidos.size === 0}
+          accessibilityLabel={PASE.boton}
+          style={elegidos.size === 0 ? { opacity: 0.5 } : undefined}
+          className="px-4 py-2 bg-primario active:bg-primario/85 rounded-lg"
+        >
+          <Texto className="text-sm font-medium text-sobre-primario">{PASE.pasar}</Texto>
+        </Pressable>
+      </Vidrio>
+    ) : null}
+
+    {hojaAbierta && elegidos ? (
+      <HojaDePase
+        movimientos={[...elegidos.values()]}
+        onCerrar={() => setHojaAbierta(false)}
+        onPasados={(r, destino) => {
+          setHojaAbierta(false);
+          setElegidos(null);
+          setPase({
+            texto: textoDePasados(r, destino.name),
+            vuelta: { ledger_id: destino.id, anteriores: r.anteriores },
+          });
+          cargar();
+          refreshLedgers();
+        }}
+      />
+    ) : null}
+    </View>
   );
 }
 

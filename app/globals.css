@@ -50,6 +50,8 @@ body {
 /* La barra de abajo flota: separada del borde, y más arriba si el teléfono
    tiene barra de gestos. */
 .bottom-safe { bottom: max(0.75rem, env(safe-area-inset-bottom, 0px)); }
+/* Lo que se apoya encima de esa barra, que mide 62px, con 8 de aire. */
+.bottom-sobre-barra { bottom: calc(max(0.75rem, env(safe-area-inset-bottom, 0px)) + 70px); }
 
 /**
  * En iOS, `input[type=date]` trae un ancho intrínseco propio y no baja de ahí

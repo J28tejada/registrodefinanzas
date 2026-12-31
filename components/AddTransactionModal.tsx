@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { X, Loader2, CheckCircle2, AlertCircle, ChevronDown, Plus } from 'lucide-react';
 import { BorradorDeMovimiento, Transaction, TransactionType, TransactionScope, AIInterpretation, LEDGER_COLOR_MAP, Card, CARD_GROUPS } from '@/lib/types';
-import { useCategories } from './CategoriesContext';
+import { useCategoriesOf } from './CategoriesContext';
 import CategoryIcon from './CategoryIcon';
 import { useLedger } from './LedgerContext';
 import { useFormatters } from './SettingsContext';
@@ -39,10 +39,6 @@ export default function AddTransactionModal({
   isOpen, onClose, onSave, editingTransaction, tipoInicial = 'expense', borradorInicial = null,
 }: AddTransactionModalProps) {
   const { currentLedger, ledgers, setSelectorOpen } = useLedger();
-  const {
-    para, subDe, categorias, refrescar: refrescarCategorias,
-    cargando: cargandoCats, error: errorCats,
-  } = useCategories();
   const fmt = useFormatters();
 
   const defaultLedgerId = currentLedger?.id ?? (ledgers[0]?.id ?? '');
@@ -60,6 +56,10 @@ export default function AddTransactionModal({
   };
 
   const [form, setForm] = useState<FormData>(defaultForm);
+  // Las de la cuenta elegida en el formulario, no las de la activa.
+  const {
+    para, subDe, refrescar: refrescarCategorias, cargando: cargandoCats, error: errorCats,
+  } = useCategoriesOf(form.ledger_id);
   const [saving, setSaving] = useState(false);
   const [interpreting, setInterpreting] = useState(false);
   const [interpretation, setInterpretation] = useState<AIInterpretation | null>(null);

@@ -30,7 +30,7 @@ propio login de OAuth 2.1 encima del de siempre (Google o correo).
 | `listar_categorias` | Las categorías de una cuenta con sus subcategorías. |
 | `listar_medios_de_pago` | Tarjetas y cuentas de banco, con los últimos 4 y lo que se debe. |
 | `buscar_movimientos` | Por fechas, cuenta, tipo, categoría, texto, tarjeta o monto exacto. |
-| `anotar_movimiento` | Anota un gasto o ingreso. Frena si hay uno igual (mismo tipo y monto, a 2 días o menos). |
+| `anotar_movimiento` | Anota un gasto o ingreso. Frena si hay uno igual en cualquiera de las cuentas (mismo tipo y monto, a 2 días o menos). |
 | `cambiar_categoria` | Asigna un "Por asignar" o corrige la categoría de uno. |
 | `ver_saldos` | Saldos, deuda de las tarjetas y el resumen de un período por categoría. |
 

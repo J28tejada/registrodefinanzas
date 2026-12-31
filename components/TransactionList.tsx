@@ -6,7 +6,7 @@ import { useCategories } from './CategoriesContext';
 import CategoryIcon from './CategoryIcon';
 import { useFormatters } from './SettingsContext';
 import { useEffect, useState } from 'react';
-import { Pencil, Trash2, Mic, Bot, Pencil as PencilIcon, MessageCircle, Send, Receipt, User, FileText } from 'lucide-react';
+import { Check, Pencil, Trash2, Mic, Bot, Pencil as PencilIcon, MessageCircle, Send, Receipt, User, FileText } from 'lucide-react';
 import { createClient } from '@/lib/supabase/browser';
 import { esPorAsignar } from '@/lib/por-asignar';
 
@@ -27,9 +27,17 @@ interface TransactionListProps {
   onEdit: (tx: Transaction) => void;
   onDelete: (id: string) => void;
   loading?: boolean;
+  /**
+   * Los ids elegidos, cuando se están eligiendo varios. Con esto tocar una fila
+   * la marca en vez de editarla, y la casilla ocupa el lugar de la papelera.
+   */
+  elegidos?: ReadonlySet<string> | null;
+  onAlternar?: (tx: Transaction) => void;
 }
 
-export default function TransactionList({ transactions, onEdit, onDelete, loading }: TransactionListProps) {
+export default function TransactionList({
+  transactions, onEdit, onDelete, loading, elegidos = null, onAlternar,
+}: TransactionListProps) {
   const { currentLedger, ledgers } = useLedger();
   const { dibujoDe } = useCategories();
   const fmt = useFormatters();
@@ -73,14 +81,18 @@ export default function TransactionList({ transactions, onEdit, onDelete, loadin
         const SourceIcon = Source.icon;
         const txLedger = tx.ledger_id ? ledgers.find(l => l.id === tx.ledger_id) : null;
         const showLedgerBadge = !currentLedger && txLedger;
+        const eligiendo = elegidos !== null;
+        const elegido = eligiendo && elegidos.has(tx.id);
 
         return (
           <div
             key={tx.id}
             // Tocar la fila la edita: en un teléfono, un lápiz y una papelera
             // en cada fila le comían el ancho al texto.
-            onClick={() => onEdit(tx)}
-            className="border-b border-linea last:border-b-0 hover:bg-hundido px-1 py-3 flex items-center gap-3 group transition-colors cursor-pointer"
+            onClick={() => (eligiendo ? onAlternar?.(tx) : onEdit(tx))}
+            className={`border-b border-linea last:border-b-0 hover:bg-hundido px-1 py-3 flex items-center gap-3 group transition-colors cursor-pointer ${
+              elegido ? 'bg-hundido' : ''
+            }`}
           >
             {/* El ícono de la categoría en lugar de la barrita de color: la
                 barra decía si entraba o salía, que el signo del monto ya dice.
@@ -178,7 +190,29 @@ export default function TransactionList({ transactions, onEdit, onDelete, loadin
               </p>
             </div>
 
+            {/* Eligiendo varios, la casilla va donde estaba la papelera: el
+                texto no se corre de lugar, y no se borra uno queriendo marcarlo. */}
+            {eligiendo && (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={elegido}
+                aria-label={tx.description?.trim() || tx.category}
+                onClick={e => { e.stopPropagation(); onAlternar?.(tx); }}
+                className="p-1 flex-shrink-0"
+              >
+                <span
+                  className={`w-[18px] h-[18px] rounded border flex items-center justify-center ${
+                    elegido ? 'bg-primario border-primario' : 'bg-hundido border-linea-fuerte'
+                  }`}
+                >
+                  {elegido && <Check className="w-3 h-3 text-sobre-primario" strokeWidth={3} />}
+                </span>
+              </button>
+            )}
+
             {/* Actions */}
+            {!eligiendo && (
             <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
               {/* Con teclado la fila no se alcanza: el lápiz queda para eso en
                   pantallas anchas, donde además aparece al pasar el mouse. */}
@@ -197,6 +231,7 @@ export default function TransactionList({ transactions, onEdit, onDelete, loadin
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
+            )}
           </div>
         );
       })}

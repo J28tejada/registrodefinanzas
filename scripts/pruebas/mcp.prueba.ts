@@ -305,6 +305,12 @@ async function probarHerramientas() {
   const repetido = await ejecutar(ops, 'anotar_movimiento', { cuenta_id: 'cta-1', tipo: 'gasto', monto: 250, categoria: 'Hogar', fecha: '2026-03-12' });
   t.cierto('uno igual a dos días no se anota', repetido.datos.anotado === false && movs.length === 2);
   t.cierto('y le muestra cuál', JSON.stringify(repetido.datos.posibles_repetidos).includes('m-1'));
+  // Uno que se pasó de Personal al negocio sigue siendo el mismo gasto.
+  movs[0].ledger_id = 'cta-2';
+  const pasado = await ejecutar(ops, 'anotar_movimiento', { cuenta_id: 'cta-1', tipo: 'gasto', monto: 250, categoria: 'Hogar', fecha: '2026-03-10' });
+  t.cierto('uno que se pasó a otra cuenta no se anota de nuevo en la primera',
+    pasado.datos.anotado === false && movs.length === 2 && pasado.texto.includes('en Negocio'));
+  movs[0].ledger_id = 'cta-1';
   const lejos = await ejecutar(ops, 'anotar_movimiento', { cuenta_id: 'cta-1', tipo: 'gasto', monto: 250, categoria: 'Hogar', fecha: '2026-03-14' });
   t.cierto('a cuatro días ya no es repetido', lejos.datos.anotado === true);
   const forzado = await ejecutar(ops, 'anotar_movimiento', { cuenta_id: 'cta-1', tipo: 'gasto', monto: 250, categoria: 'Hogar', fecha: '2026-03-10', anotar_aunque_se_repita: true });

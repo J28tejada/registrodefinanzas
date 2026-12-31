@@ -9,7 +9,7 @@ import CampoDeFecha from './CampoDeFecha';
 import IconoDeCategoria from './IconoDeCategoria';
 import { useCuenta } from './ContextoDeCuenta';
 import { useSesion } from './ContextoDeSesion';
-import { useCategorias } from './ContextoDeCategorias';
+import { useCategoriasDe } from './ContextoDeCategorias';
 import { useFormatters } from './ContextoDeAjustes';
 import { db } from '../lib/datos';
 import { createCategory, createTransaction, getCards, updateTransaction } from '@compartido/db';
@@ -58,7 +58,6 @@ export default function ModalDeMovimiento({
   const paleta = useColores();
   const { currentLedger, ledgers, setSelectorOpen } = useCuenta();
   const { session } = useSesion();
-  const { para, subDe, refrescar: refrescarCategorias, cargando: cargandoCats, error: errorCats } = useCategorias();
   const fmt = useFormatters();
   const usuario = session?.user?.id;
 
@@ -71,6 +70,10 @@ export default function ModalDeMovimiento({
   };
 
   const [form, setForm] = useState<Borrador>(vacio);
+  // Las de la cuenta elegida en el formulario, no las de la activa.
+  const {
+    para, subDe, refrescar: refrescarCategorias, cargando: cargandoCats, error: errorCats,
+  } = useCategoriasDe(form.ledger_id);
   const [cards, setCards] = useState<Card[]>([]);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
