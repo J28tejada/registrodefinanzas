@@ -66,6 +66,16 @@ export function seAnotaSolo(c: Pick<CorreoGuardado, 'leido_por' | 'propia' | 'mo
   return c.leido_por === 'regla' && !c.propia && c.moneda === 'DOP';
 }
 
+/**
+ * Las cuentas de los últimos avisos anotados, de la más usada a la menos. En un
+ * empate gana la del aviso más reciente: vienen del más nuevo al más viejo.
+ */
+export function cuentasMasUsadas(cuentas: (string | null)[]): string[] {
+  const veces = new Map<string, number>();
+  for (const id of cuentas) if (id) veces.set(id, (veces.get(id) ?? 0) + 1);
+  return [...veces.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+}
+
 /** La categoría sugerida: lo aprendido de este comercio, las reglas, o "Otros". */
 export function categoriaSugerida(
   m: Pick<MovimientoDeCorreo, 'tipo' | 'comercio' | 'descripcion' | 'matchKey'>,

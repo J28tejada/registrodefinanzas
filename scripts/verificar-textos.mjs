@@ -58,6 +58,9 @@ const PARES = [
   ['app/settings/page.tsx', 'mobile/app/settings/index.tsx'],
   ['components/SettingsSection.tsx', 'mobile/componentes/SeccionDeAjustes.tsx'],
   ['components/GeneralSettings.tsx', 'mobile/componentes/AjustesGenerales.tsx'],
+  // Pasar movimientos a otra cuenta. Todo lo que dice sale de
+  // lib/pasar-de-cuenta.ts; esto atrapa lo que se escriba suelto en una sola.
+  ['components/MoveToLedgerSheet.tsx', 'mobile/componentes/HojaDePase.tsx'],
 ];
 
 /**

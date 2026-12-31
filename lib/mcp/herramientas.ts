@@ -102,7 +102,7 @@ export const HERRAMIENTAS = [
   {
     name: 'anotar_movimiento',
     title: 'Anotar un movimiento',
-    description: 'Anota un gasto o un ingreso en una cuenta. Antes de guardar busca uno igual (mismo tipo y monto, a 2 días o menos): si lo encuentra NO anota y lo devuelve; volvé a llamar con anotar_aunque_se_repita solo si el usuario confirma que es otro.',
+    description: 'Anota un gasto o un ingreso en una cuenta. Antes de guardar busca uno igual en cualquiera de sus cuentas (mismo tipo y monto, a 2 días o menos): si lo encuentra NO anota y lo devuelve; volvé a llamar con anotar_aunque_se_repita solo si el usuario confirma que es otro.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -430,15 +430,18 @@ async function anotarMovimiento(ops: Operaciones, a: Args): Promise<ResultadoDeH
 
   // El mismo criterio que el aviso del correo: mismo tipo, mismo monto al
   // centavo, a dos días o menos. Solo frena; quien decide es el usuario.
+  // En todas las cuentas y no solo en esta: uno anotado en Personal que después
+  // se pasó al negocio sigue siendo el mismo gasto, y acá se anotaría doble.
   if (a.anotar_aunque_se_repita !== true) {
     const cerca = await ops.movimientos({
-      ledger_id: cuenta.id, type: t, startDate: sumarDias(dia, -2), endDate: sumarDias(dia, 2), limit: 500,
+      type: t, startDate: sumarDias(dia, -2), endDate: sumarDias(dia, 2), limit: 500,
     });
     const iguales = cerca.filter(m => aCentavos(m.amount) === aCentavos(importe));
     if (iguales.length > 0) {
       const parecidos = iguales.map(m => movimientoParaClaude(m, ctx.nombres, ctx.tarjetas));
+      const donde = [...new Set(parecidos.map(m => m.cuenta ?? 'sin cuenta'))].join(' y ');
       return {
-        texto: `No lo anoté: ya hay ${iguales.length === 1 ? 'uno parecido' : `${iguales.length} parecidos`} en ${cuenta.name}.\n${parecidos.map(m => lineaDeMovimiento(m, moneda)).join('\n')}\nSi el usuario confirma que es otro, llamá de nuevo con anotar_aunque_se_repita.`,
+        texto: `No lo anoté: ya hay ${iguales.length === 1 ? 'uno parecido' : `${iguales.length} parecidos`} en ${donde}.\n${parecidos.map(m => lineaDeMovimiento(m, moneda)).join('\n')}\nSi el usuario confirma que es otro, llamá de nuevo con anotar_aunque_se_repita.`,
         datos: { anotado: false, posibles_repetidos: parecidos },
       };
     }

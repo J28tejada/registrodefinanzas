@@ -1,6 +1,6 @@
 import { Pressable, View } from 'react-native';
 import {
-  Bot, FileText, MessageCircle, Mic, Pencil, Receipt, Send, Trash2, User,
+  Bot, Check, FileText, MessageCircle, Mic, Pencil, Receipt, Send, Trash2, User,
 } from 'lucide-react-native';
 import Texto from './Texto';
 import IconoDeCategoria from './IconoDeCategoria';
@@ -30,12 +30,18 @@ const ORIGEN = {
 
 /** El gemelo de components/TransactionList.tsx. */
 export default function ListaDeMovimientos({
-  transactions, onEdit, onDelete, loading,
+  transactions, onEdit, onDelete, loading, elegidos = null, onAlternar,
 }: {
   transactions: Transaction[];
   onEdit: (tx: Transaction) => void;
   onDelete: (id: string) => void;
   loading?: boolean;
+  /**
+   * Los ids elegidos, cuando se están eligiendo varios. Con esto tocar una fila
+   * la marca en vez de editarla, y la casilla ocupa el lugar de la papelera.
+   */
+  elegidos?: ReadonlySet<string> | null;
+  onAlternar?: (tx: Transaction) => void;
 }) {
   const paleta = useColores();
   const { currentLedger, ledgers } = useCuenta();
@@ -75,13 +81,17 @@ export default function ListaDeMovimientos({
         const IconoOrigen = origen.icono;
         const cuentaDelMov = tx.ledger_id ? ledgers.find(l => l.id === tx.ledger_id) : null;
         const mostrarCuenta = !currentLedger && cuentaDelMov;
+        const eligiendo = elegidos !== null;
+        const elegido = eligiendo && elegidos.has(tx.id);
 
         return (
           // Tocar la fila la edita; a la derecha queda solo la papelera.
           <Pressable
             key={tx.id}
-            onPress={() => onEdit(tx)}
-            className={`px-1 py-3 flex-row items-center gap-3 active:bg-hundido ${
+            onPress={() => (eligiendo ? onAlternar?.(tx) : onEdit(tx))}
+            accessibilityRole={eligiendo ? 'checkbox' : undefined}
+            accessibilityState={eligiendo ? { checked: elegido } : undefined}
+            className={`px-1 py-3 flex-row items-center gap-3 active:bg-hundido ${elegido ? 'bg-hundido' : ''} ${
               i < transactions.length - 1 ? 'border-b border-linea' : ''
             }`}
           >
@@ -173,11 +183,25 @@ export default function ListaDeMovimientos({
               </Texto>
             </View>
 
-            {/* Siempre visible: en un teléfono no hay mouse que la revele. */}
-            <Pressable onPress={() => onDelete(tx.id)} accessibilityLabel="Eliminar"
-              className="p-1.5 active:bg-peligro/10 rounded-lg">
-              <Trash2 size={14} color={paleta.tinta2} />
-            </Pressable>
+            {/* Eligiendo varios, la casilla va donde estaba la papelera: el
+                texto no se corre de lugar, y no se borra uno queriendo marcarlo.
+                Si no, la papelera siempre visible: acá no hay mouse que la revele. */}
+            {eligiendo ? (
+              <View className="p-1">
+                <View
+                  className={`w-[18px] h-[18px] rounded border items-center justify-center ${
+                    elegido ? 'bg-primario border-primario' : 'bg-hundido border-linea-fuerte'
+                  }`}
+                >
+                  {elegido ? <Check size={12} color={paleta.sobrePrimario} strokeWidth={3} /> : null}
+                </View>
+              </View>
+            ) : (
+              <Pressable onPress={() => onDelete(tx.id)} accessibilityLabel="Eliminar"
+                className="p-1.5 active:bg-peligro/10 rounded-lg">
+                <Trash2 size={14} color={paleta.tinta2} />
+              </Pressable>
+            )}
           </Pressable>
         );
       })}

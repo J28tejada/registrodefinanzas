@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { getCategoriesWithUsage } from '@compartido/db';
 import { CategoryWithUsage, TransactionType } from '@compartido/types';
 import { DIBUJO_POR_ASIGNAR, esPorAsignar } from '@compartido/por-asignar';
@@ -37,6 +37,29 @@ export function useCategorias() {
 }
 
 /**
+ * Las categorías de UNA cuenta, que no tiene por qué ser la activa. El gemelo
+ * de `useCategoriesOf`.
+ *
+ * El formulario deja elegir la cuenta del movimiento, y las categorías son de
+ * cada cuenta: mostrando siempre las de la activa, al elegir otra salían las
+ * que ahí no existen y no había forma de anotar bien. Si es la activa se usa la
+ * lista que ya está cargada; si no, se pide aparte.
+ */
+export function useCategoriasDe(ledgerId: string | null): Contexto {
+  const activa = useCategorias();
+  const idActiva = useActiva();
+  const esLaActiva = !ledgerId || ledgerId === idActiva;
+  const otra = useListaDeCategorias(esLaActiva ? null : ledgerId);
+  return esLaActiva ? activa : otra;
+}
+
+/** La cuenta de la que se muestran las categorías: la elegida o, viendo todas, la primera. */
+function useActiva(): string | null {
+  const { currentLedger, ledgers } = useCuenta();
+  return currentLedger?.id ?? ledgers[0]?.id ?? null;
+}
+
+/**
  * Las categorías de la cuenta activa. El gemelo de CategoriesContext.tsx.
  *
  * Se recargan al cambiar de cuenta: las categorías son de la cuenta, no del
@@ -51,34 +74,54 @@ export function ProveedorDeCategorias({
   categorias?: CategoryWithUsage[];
   children: React.ReactNode;
 }) {
+  const valor = useListaDeCategorias(useActiva(), fijas);
+  return <ContextoDeCategorias.Provider value={valor}>{children}</ContextoDeCategorias.Provider>;
+}
+
+/** Lo último que contestó la base, y de qué cuenta era. */
+interface Cargada { cuenta: string | null; lista: CategoryWithUsage[]; error: string }
+
+const NINGUNA: CategoryWithUsage[] = [];
+
+/** Pide las categorías de una cuenta y arma las búsquedas que usan las pantallas. */
+function useListaDeCategorias(ledgerId: string | null, fijas?: CategoryWithUsage[]): Contexto {
   const { session } = useSesion();
-  const { currentLedger, ledgers } = useCuenta();
-  const ledgerId = currentLedger?.id ?? ledgers[0]?.id ?? null;
   const usuario = session?.user?.id;
 
-  const [traidas, setTraidas] = useState<CategoryWithUsage[]>([]);
-  const [cargando, setCargando] = useState(true);
-  const [error, setError] = useState('');
+  const [cargada, setCargada] = useState<Cargada | null>(null);
+  // La última cuenta pedida: cambiando rápido de una a otra, la respuesta de la
+  // primera puede llegar después y tapar a la que se está esperando.
+  const pedida = useRef<string | null>(null);
+
+  // Mientras llega la lista nueva no queda a la vista la de la cuenta anterior,
+  // que se podría elegir: lo cargado vale solo para la cuenta de la que es.
+  const alDia = cargada !== null && cargada.cuenta === ledgerId;
+  const categorias = fijas ?? (alDia ? cargada.lista : NINGUNA);
+  const cargando = fijas ? false : !alDia;
+  const error = alDia ? cargada.error : '';
 
   const refrescar = useCallback(async () => {
+    pedida.current = ledgerId;
     // Sin cuenta no hay lista que pedir: recién entrado, el contexto de cuentas
     // todavía puede no haber cargado.
-    if (!ledgerId || !usuario) { setTraidas([]); setCargando(false); return; }
+    if (!ledgerId || !usuario) { setCargada({ cuenta: ledgerId, lista: NINGUNA, error: '' }); return; }
     try {
-      setTraidas(await getCategoriesWithUsage(db(usuario), ledgerId));
-      setError('');
+      const lista = await getCategoriesWithUsage(db(usuario), ledgerId);
+      if (pedida.current === ledgerId) setCargada({ cuenta: ledgerId, lista, error: '' });
     } catch (err) {
       // Antes esto se descartaba en silencio: los desplegables quedaban vacíos
-      // en toda la app sin decir por qué.
-      setError(err instanceof Error ? err.message : 'No se pudieron cargar las categorías.');
-    } finally {
-      setCargando(false);
+      // en toda la app sin decir por qué. Si falla, se sigue con lo que ya se
+      // tenía de esta misma cuenta.
+      if (pedida.current !== ledgerId) return;
+      const motivo = err instanceof Error ? err.message : 'No se pudieron cargar las categorías.';
+      setCargada(antes => ({
+        cuenta: ledgerId, lista: antes?.cuenta === ledgerId ? antes.lista : NINGUNA, error: motivo,
+      }));
     }
   }, [ledgerId, usuario]);
 
   useEffect(() => { refrescar(); }, [refrescar]);
 
-  const categorias = fijas ?? traidas;
   const para = useCallback(
     (type: TransactionType) => categorias.filter(c => c.type === type && !c.parent_id),
     [categorias],
@@ -106,9 +149,8 @@ export function ProveedorDeCategorias({
     [categorias],
   );
 
-  const valor = useMemo(
-    () => ({ categorias, para, subDe, dibujoDe, cargando: fijas ? false : cargando, error, refrescar }),
-    [categorias, para, subDe, dibujoDe, fijas, cargando, error, refrescar],
+  return useMemo(
+    () => ({ categorias, para, subDe, dibujoDe, cargando, error, refrescar }),
+    [categorias, para, subDe, dibujoDe, cargando, error, refrescar],
   );
-  return <ContextoDeCategorias.Provider value={valor}>{children}</ContextoDeCategorias.Provider>;
 }

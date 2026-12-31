@@ -136,6 +136,23 @@ movimientos sin confirmar.
   guardarlo el aviso queda enlazado al movimiento. El origen es `'ai'`, el que
   la importación del estado de cuenta ya reconoce para no duplicar.
 
+## Pasar movimientos de una cuenta a otra
+
+"Elegir varios" en Movimientos. Es un UPDATE del mismo movimiento (cuenta,
+ámbito y categoría), sin tabla ni función propia: saldos, mes y presupuestos se
+calculan de `transactions`, y las políticas de la 0003 ya separan las cuentas
+ajenas.
+
+- Las reglas y los textos son `lib/pasar-de-cuenta.ts`; lo que toca la base,
+  `pasarDeCuenta` y `devolverDeCuenta` en `lib/db.ts`, que revisan todo antes de
+  escribir. Pruebas: `scripts/pruebas/pasar-de-cuenta.prueba.ts` y
+  `scripts/pg/pasar-de-cuenta.prueba.sql` (saldos y RLS).
+- La categoría es de cada cuenta: se conserva si allá existe con ese nombre, y
+  si no queda en "Por asignar". Nunca se escribe una que la cuenta no tiene.
+- El movimiento conserva su id, así que el aviso del correo sigue enlazado y no
+  se anota de nuevo. Por eso mismo `cuentaDelCorreo` mira la mayoría de los
+  últimos avisos y no el último: pasar uno no puede mover los que vienen.
+
 ## Las notificaciones push
 
 Web Push con VAPID (`web-push`, solo servidor, en `lib/push/enviar.ts`). Las
