@@ -184,7 +184,7 @@ export default function ListaDeMovimientos({
             </View>
 
             <View>
-              <Texto className={`font-medium ${tx.type === 'income' ? 'text-acento' : 'text-tinta'}`}
+              <Texto className={`text-base font-medium ${tx.type === 'income' ? 'text-acento' : 'text-tinta'}`}
                 style={{ fontVariant: ['tabular-nums'] }}>
                 {tx.type === 'income' ? '+' : '−'}{fmt.money(tx.amount)}
               </Texto>

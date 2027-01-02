@@ -14,14 +14,6 @@
     "pantalla-login": {
       "tope": 2,
       "porque": "1,5% sobre una pantalla que a ojo es indistinguible. El corrimiento de 18px que tenía se resolvió: era la etiqueta de cada campo, 24px en la web contra 16 acá. El <label> de la web es un elemento en línea y su caja la fija el renglón, no el tamaño de la letra; un texto de React Native mide lo que mide su fuente. Lo que queda son unos 5px en la posición del texto DENTRO de esa caja de 24 —la web lo apoya arriba, React Native lo centra— más el antialiasing. Probado también con padding en vez de interlineado: da lo mismo (1,48%)."
-    },
-    "movimientos-lista": {
-      "tope": 100,
-      "porque": "A 361px de ancho —el ancho real en un teléfono— la línea de datos de cada fila envuelve distinto: el navegador y Yoga cortan en lugares diferentes, y la lista termina 24px más corta (eran 184 cuando cada fila era una tarjeta con borde y relleno). NO es la estructura: la misma pieza a 560px (movimientos-lista-ancha) da menos de 1%. Decisión pendiente: aceptarlo o rearmar esa fila para que no dependa del envoltorio."
-    },
-    "movimientos-lista-ancha": {
-      "tope": 1.5,
-      "porque": "0,81% de antialiasing sobre mucho texto chico. Es la misma lista sin envolver, y sirve de control: si ESTA sube, el problema es la estructura y no el ancho."
     }
   }
 }

@@ -271,6 +271,3 @@ Ya se probó contra la base real. Dos cosas que no son obvias:
 - **Entrada por voz en el teléfono.** Es lo único sin portar: la web usa la Web
   Speech API, que en React Native no existe. Falta decidir entre grabar y
   transcribir en el servidor, o usar `expo-speech-recognition`.
-- **`movimientos-lista`** mide 24px menos en el teléfono a 361px de ancho:
-  cada motor corta las líneas en lugares distintos. Falta decidir si se acepta
-  o se rearma esa fila.

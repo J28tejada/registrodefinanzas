@@ -110,7 +110,7 @@ export default function AccountCheck({ cuenta: c, onPista, onAnotarDiferencia }:
                       <span className="block text-xs text-tinta-2 mt-0.5">{fechaDePista(p, fmt)}</span>
                       <span className="block text-xs text-tinta-2 mt-0.5">{motivoDePista(p, fmt)}</span>
                       {p.cuadra && (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-acento mt-1">
+                        <span className="flex items-center gap-1 text-xs font-medium text-acento mt-1">
                           <Check className="w-3.5 h-3.5" /> {p.juntas ? CUADRE.entreTodas : CUADRE.estaEs}
                         </span>
                       )}
