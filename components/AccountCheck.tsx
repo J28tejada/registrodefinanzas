@@ -7,7 +7,7 @@ import { useFormatters } from './SettingsContext';
 import { CARD_KIND_LABEL, LEDGER_COLOR_MAP } from '@/lib/types';
 import { nombreConDigitos, type CuentaEnCuadre, type Pista } from '@/lib/cuadre';
 import {
-  consejosDe, CUADRE, estadoEnPalabras, fechaDePista, montoDePista, motivoDePista, textoDelMomento,
+  consejosDe, CUADRE, estadoEnPalabras, fechaDePista, montoConSigno, montoDePista, motivoDePista, textoDelMomento,
 } from '@/lib/cuadre-textos';
 
 /** Cuántas pistas se ven antes de pedir el resto. */
@@ -31,7 +31,7 @@ export default function AccountCheck({ cuenta: c, onPista, onAnotarDiferencia }:
   const [todas, setTodas] = useState(false);
   const colores = LEDGER_COLOR_MAP[c.color];
   const visibles = todas ? c.pistas : c.pistas.slice(0, A_LA_VISTA);
-  const plata = (centavos: number) => fmt.money(centavos / 100);
+  const plata = (centavos: number) => montoConSigno(centavos, fmt);
 
   const Icono = c.estado === 'cuadra' ? Check : noDa ? CircleAlert : CircleDashed;
   const tono = c.estado === 'cuadra' ? 'text-acento' : noDa || c.estado === 'sin-inicio' ? 'text-aviso' : 'text-tinta-2';
@@ -42,27 +42,30 @@ export default function AccountCheck({ cuenta: c, onPista, onAnotarDiferencia }:
         type="button"
         onClick={() => setAbierta(v => !v)}
         aria-expanded={abierta}
-        className="w-full p-4 flex items-center gap-3 text-left"
+        className="w-full p-4 space-y-2 text-left"
       >
-        <div
-          className="w-11 h-8 rounded-md flex-shrink-0"
-          style={{ background: `linear-gradient(to right, ${colores.dark} 35%, ${colores.main} 35%)` }}
-          aria-hidden
-        />
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium text-tinta truncate">{nombreConDigitos(c)}</p>
-          <p className={`flex items-start gap-1 text-xs mt-0.5 ${tono}`}>
-            <Icono className="w-3.5 h-3.5 mt-px flex-shrink-0" />
-            <span>{estadoEnPalabras(c, fmt)}</span>
-          </p>
+        <div className="flex items-center gap-3">
+          <div
+            className="w-11 h-8 rounded-md flex-shrink-0"
+            style={{ background: `linear-gradient(to right, ${colores.dark} 35%, ${colores.main} 35%)` }}
+            aria-hidden
+          />
+          {/* Sin cortar: los últimos cuatro son lo que distingue dos cuentas del
+              mismo banco, y van al final. */}
+          <p className="flex-1 min-w-0 text-sm font-medium text-tinta">{nombreConDigitos(c)}</p>
+          {c.saldo !== null && (
+            <div className="text-right flex-shrink-0">
+              <p className="text-sm font-semibold text-tinta tabular-nums">{plata(c.saldo)}</p>
+              <p className="text-2xs text-tinta-2">{CUADRE.segunLaApp}</p>
+            </div>
+          )}
+          <ChevronDown className={`w-4 h-4 text-tinta-3 flex-shrink-0 transition-transform ${abierta ? 'rotate-180' : ''}`} />
         </div>
-        {c.saldo !== null && (
-          <div className="text-right flex-shrink-0">
-            <p className="text-sm font-semibold text-tinta tabular-nums">{plata(c.saldo)}</p>
-            <p className="text-2xs text-tinta-2">{CUADRE.segunLaApp}</p>
-          </div>
-        )}
-        <ChevronDown className={`w-4 h-4 text-tinta-3 flex-shrink-0 transition-transform ${abierta ? 'rotate-180' : ''}`} />
+        {/* En su propio renglón: al lado del saldo, en un teléfono, se partía en cuatro. */}
+        <p className={`flex items-start gap-1 text-xs ${tono}`}>
+          <Icono className="w-3.5 h-3.5 mt-px flex-shrink-0" />
+          <span>{estadoEnPalabras(c, fmt)}</span>
+        </p>
       </button>
 
       {abierta && (
@@ -70,14 +73,16 @@ export default function AccountCheck({ cuenta: c, onPista, onAnotarDiferencia }:
           {c.ultimo && c.ultimo.app !== null && c.ultimo.diferencia !== null && (
             <div className="space-y-2">
               <p className="text-xs text-tinta-2">{textoDelMomento(c.ultimo, fmt)}</p>
-              <div className="grid grid-cols-3 gap-2">
+              {/* Uno debajo del otro, alineados: así se restan con la vista, y un
+                  monto de cinco cifras no se corta en un teléfono. */}
+              <div className="bg-hundido rounded-lg px-3 py-2.5 space-y-1.5">
                 {([
                   [CUADRE.banco, plata(c.ultimo.real)], [CUADRE.app, plata(c.ultimo.app)],
                   [CUADRE.diferencia, plata(c.ultimo.diferencia)],
                 ] as const).map(([etiqueta, monto], i) => (
-                  <div key={etiqueta} className="bg-hundido rounded-lg px-2.5 py-2 min-w-0">
-                    <p className="text-2xs text-tinta-2">{etiqueta}</p>
-                    <p className={`text-xs sm:text-sm font-medium tabular-nums truncate ${i === 2 ? tono : 'text-tinta'}`}>{monto}</p>
+                  <div key={etiqueta} className="flex items-baseline justify-between gap-3">
+                    <p className="text-xs text-tinta-2">{etiqueta}</p>
+                    <p className={`text-sm font-medium tabular-nums ${i === 2 ? tono : 'text-tinta'}`}>{monto}</p>
                   </div>
                 ))}
               </div>

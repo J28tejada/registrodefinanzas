@@ -8,7 +8,7 @@ import { useColores } from '../lib/colores';
 import { CARD_KIND_LABEL, LEDGER_COLOR_MAP } from '@compartido/types';
 import { nombreConDigitos, type CuentaEnCuadre, type Pista } from '@compartido/cuadre';
 import {
-  consejosDe, CUADRE, estadoEnPalabras, fechaDePista, montoDePista, motivoDePista, textoDelMomento,
+  consejosDe, CUADRE, estadoEnPalabras, fechaDePista, montoConSigno, montoDePista, motivoDePista, textoDelMomento,
 } from '@compartido/cuadre-textos';
 
 /** Cuántas pistas se ven antes de pedir el resto. */
@@ -27,7 +27,7 @@ export default function CuentaDelCuadre({ cuenta: c, onPista, onAnotarDiferencia
   const [todas, setTodas] = useState(false);
   const colores = LEDGER_COLOR_MAP[c.color];
   const visibles = todas ? c.pistas : c.pistas.slice(0, A_LA_VISTA);
-  const plata = (centavos: number) => fmt.money(centavos / 100);
+  const plata = (centavos: number) => montoConSigno(centavos, fmt);
 
   const Icono = c.estado === 'cuadra' ? Check : noDa ? CircleAlert : CircleDashed;
   const tono = c.estado === 'cuadra' ? 'text-acento' : noDa || c.estado === 'sin-inicio' ? 'text-aviso' : 'text-tinta-2';
@@ -38,27 +38,30 @@ export default function CuentaDelCuadre({ cuenta: c, onPista, onAnotarDiferencia
       <Pressable
         onPress={() => setAbierta(v => !v)}
         accessibilityState={{ expanded: abierta }}
-        className="p-4 flex-row items-center gap-3"
+        className="p-4 gap-2"
       >
-        <View className="w-11 h-8 rounded-md overflow-hidden flex-row">
-          <View style={{ flex: 35, backgroundColor: colores.dark }} />
-          <View style={{ flex: 65, backgroundColor: colores.main }} />
-        </View>
-        <View className="flex-1 min-w-0">
-          <Texto className="text-sm font-medium text-tinta" numberOfLines={1}>{nombreConDigitos(c)}</Texto>
-          <View className="flex-row items-start gap-1 mt-0.5">
-            <View className="mt-px"><Icono size={14} color={colorDelTono} /></View>
-            <Texto className={`text-xs flex-1 ${tono}`}>{estadoEnPalabras(c, fmt)}</Texto>
+        <View className="flex-row items-center gap-3">
+          <View className="w-11 h-8 rounded-md overflow-hidden flex-row">
+            <View style={{ flex: 35, backgroundColor: colores.dark }} />
+            <View style={{ flex: 65, backgroundColor: colores.main }} />
+          </View>
+          {/* Sin cortar: los últimos cuatro son lo que distingue dos cuentas del
+              mismo banco, y van al final. */}
+          <Texto className="flex-1 min-w-0 text-sm font-medium text-tinta">{nombreConDigitos(c)}</Texto>
+          {c.saldo !== null ? (
+            <View className="items-end">
+              <Texto className="text-sm font-semibold text-tinta" style={{ fontVariant: ['tabular-nums'] }}>{plata(c.saldo)}</Texto>
+              <Texto className="text-2xs text-tinta-2">{CUADRE.segunLaApp}</Texto>
+            </View>
+          ) : null}
+          <View style={abierta ? { transform: [{ rotate: '180deg' }] } : undefined}>
+            <ChevronDown size={16} color={paleta.tinta3} />
           </View>
         </View>
-        {c.saldo !== null ? (
-          <View className="items-end">
-            <Texto className="text-sm font-semibold text-tinta" style={{ fontVariant: ['tabular-nums'] }}>{plata(c.saldo)}</Texto>
-            <Texto className="text-2xs text-tinta-2">{CUADRE.segunLaApp}</Texto>
-          </View>
-        ) : null}
-        <View style={abierta ? { transform: [{ rotate: '180deg' }] } : undefined}>
-          <ChevronDown size={16} color={paleta.tinta3} />
+        {/* En su propio renglón: al lado del saldo se partía en cuatro. */}
+        <View className="flex-row items-start gap-1">
+          <View className="mt-px"><Icono size={14} color={colorDelTono} /></View>
+          <Texto className={`text-xs flex-1 ${tono}`}>{estadoEnPalabras(c, fmt)}</Texto>
         </View>
       </Pressable>
 
@@ -67,14 +70,16 @@ export default function CuentaDelCuadre({ cuenta: c, onPista, onAnotarDiferencia
           {c.ultimo && c.ultimo.app !== null && c.ultimo.diferencia !== null ? (
             <View className="gap-2">
               <Texto className="text-xs text-tinta-2">{textoDelMomento(c.ultimo, fmt)}</Texto>
-              <View className="flex-row gap-2">
+              {/* Uno debajo del otro, alineados: así se restan con la vista, y un
+                  monto de cinco cifras no se corta. */}
+              <View className="bg-hundido rounded-lg px-3 py-2.5 gap-1.5">
                 {([
                   [CUADRE.banco, plata(c.ultimo.real)], [CUADRE.app, plata(c.ultimo.app)],
                   [CUADRE.diferencia, plata(c.ultimo.diferencia)],
                 ] as const).map(([etiqueta, monto], i) => (
-                  <View key={etiqueta} className="flex-1 bg-hundido rounded-lg px-2.5 py-2">
-                    <Texto className="text-2xs text-tinta-2">{etiqueta}</Texto>
-                    <Texto className={`text-xs font-medium ${i === 2 ? tono : 'text-tinta'}`} numberOfLines={1}
+                  <View key={etiqueta} className="flex-row items-baseline justify-between gap-3">
+                    <Texto className="text-xs text-tinta-2">{etiqueta}</Texto>
+                    <Texto className={`text-sm font-medium ${i === 2 ? tono : 'text-tinta'}`}
                       style={{ fontVariant: ['tabular-nums'] }}>{monto}</Texto>
                   </View>
                 ))}

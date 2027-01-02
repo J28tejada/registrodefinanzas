@@ -532,7 +532,7 @@ export const CUADRE_DE_CUENTAS: (Pieza & { cuenta: CuentaEnCuadre })[] = [
         },
         {
           clase: 'dolares', id: 'p3', ref: { tipo: 'movimiento', id: 'm2' }, titulo: 'Suscripción', fecha: '2030-01-08', hora: null,
-          entra: false, centavos: 60000, dolares: 10, efecto: null, cuadra: false,
+          entra: false, centavos: 60000, dolares: 1000, efecto: null, cuadra: false,
         },
       ],
     },

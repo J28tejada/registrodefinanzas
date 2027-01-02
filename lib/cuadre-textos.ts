@@ -155,6 +155,11 @@ export function estadoEnPalabras(c: CuentaEnCuadre, fmt: Fmt): string {
   return `${textoDeDiferencia(c.ultimo, c.kind, fmt)} · ${fmt.date(c.ultimo.fecha)}`;
 }
 
+/** Un saldo o una diferencia, con el mismo signo menos que el resto de la app. */
+export function montoConSigno(centavos: number, fmt: Pick<Formatters, 'money'>): string {
+  return `${centavos < 0 ? '−' : ''}${fmt.money(Math.abs(centavos) / 100)}`;
+}
+
 /** Por qué está en la lista cada pista. */
 export function motivoDePista(p: Pista, fmt: Fmt): string {
   switch (p.clase) {
