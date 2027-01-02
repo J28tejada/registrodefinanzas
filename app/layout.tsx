@@ -15,6 +15,12 @@ export const metadata: Metadata = {
 // La barra del navegador del teléfono se pinta del mismo fondo que la app, en
 // claro y en oscuro.
 export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  // Al tocar un campo con letra de menos de 16px (los de acá son de 14), iOS
+  // agranda la página sola y no la vuelve a su tamaño: la app quedaba recortada
+  // de la derecha hasta cerrarla. Con este tope no lo hace.
+  maximumScale: 1,
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: tema.claro.fondo },
     { media: '(prefers-color-scheme: dark)', color: tema.oscuro.fondo },
