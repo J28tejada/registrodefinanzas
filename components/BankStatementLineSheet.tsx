@@ -104,7 +104,7 @@ export default function BankStatementLineSheet({
       {/* El cuerpo es lo único que se desplaza: el título y "Listo" quedan
           siempre a mano, y en el teléfono es la misma partición (cabecera,
           ScrollView, pie) porque allá no hay `sticky`. */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-5">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 flex flex-col gap-5">
         {/* Lo del banco no se edita: la fecha y el monto son lo que cuadra
             contra los saldos, y cambiarlos rompería esa cuenta. */}
         <div className="flex flex-col gap-1">

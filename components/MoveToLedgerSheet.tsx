@@ -138,7 +138,7 @@ export function PanelDePase({
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-5">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 flex flex-col gap-5">
         <p className="text-sm text-tinta">{textoDeLoElegido(movimientos, dinero)}</p>
 
         {cuentas.length === 0 ? (

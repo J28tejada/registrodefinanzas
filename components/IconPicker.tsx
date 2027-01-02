@@ -47,7 +47,7 @@ export default function IconPicker({
 
       {/* Alto tope y scroll: setenta íconos sueltos empujarían el nombre y los
           botones de guardar fuera de la pantalla del teléfono. */}
-      <div className="max-h-56 overflow-y-auto space-y-3 pr-1">
+      <div className="max-h-56 overflow-y-auto overscroll-contain space-y-3 pr-1">
         {GRUPOS_DE_ICONOS.map(({ titulo, claves }) => (
           <div key={titulo} className="space-y-1.5">
             <p className="text-2xs text-tinta-2">{titulo}</p>

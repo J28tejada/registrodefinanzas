@@ -73,6 +73,17 @@ input[type='date']::-webkit-date-and-time-value {
   text-align: left;
 }
 
+/* iOS agranda la página sola al tocar un campo con letra de menos de 16px, y no
+   la devuelve: quedaba recortada de la derecha y se corría de costado al elegir
+   la categoría. El `maximum-scale` del viewport no alcanza en la app agregada a
+   inicio; con 16px no hay nada que agrandar. Solo en iOS, que es el único que
+   conoce `touch-callout`: en el resto los campos siguen del tamaño del diseño.
+   `!important` porque le tiene que ganar al `text-sm` de cada campo; el alto de
+   renglón no se toca, así que los campos miden lo mismo. */
+@supports (-webkit-touch-callout: none) {
+  input, select, textarea { font-size: 16px !important; }
+}
+
 /* El ícono del calendario que agrega Chrome ya sigue al tema por el
    `color-scheme` de arriba; invertirlo a mano lo dejaba gris sobre blanco. */
 input[type='date']::-webkit-calendar-picker-indicator {

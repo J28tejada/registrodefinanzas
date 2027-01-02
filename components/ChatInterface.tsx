@@ -192,7 +192,7 @@ export default function ChatInterface({
             value={input}
             onChange={e => setInput(e.target.value)}
             placeholder="Escribe una pregunta o habla con el micrófono..."
-            className="flex-1 bg-hundido border border-linea-fuerte rounded-xl px-4 py-2.5 text-tinta placeholder-tinta-3 focus:outline-none focus:border-tinta-3 text-sm"
+            className="flex-1 min-w-0 bg-hundido border border-linea-fuerte rounded-xl px-4 py-2.5 text-tinta placeholder-tinta-3 focus:outline-none focus:border-tinta-3 text-sm"
             disabled={loading}
           />
           <button

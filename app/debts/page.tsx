@@ -299,7 +299,7 @@ function TarjetaDeuda({
               onChange={e => setMonto(e.target.value)}
               placeholder="Monto pagado"
               autoFocus
-              className="flex-1 bg-hundido border border-linea-fuerte rounded-lg px-3 py-2 text-sm text-tinta placeholder:text-tinta-3 focus:outline-none focus:border-tinta-3"
+              className="flex-1 min-w-0 bg-hundido border border-linea-fuerte rounded-lg px-3 py-2 text-sm text-tinta placeholder:text-tinta-3 focus:outline-none focus:border-tinta-3"
             />
             <input
               type="date"

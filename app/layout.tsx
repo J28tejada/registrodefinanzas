@@ -17,9 +17,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  // Al tocar un campo con letra de menos de 16px (los de acá son de 14), iOS
-  // agranda la página sola y no la vuelve a su tamaño: la app quedaba recortada
-  // de la derecha hasta cerrarla. Con este tope no lo hace.
+  // Para que iOS no agrande la página al escribir. Solo no alcanza: lo que de
+  // verdad lo evita son los 16px de los campos en globals.css.
   maximumScale: 1,
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: tema.claro.fondo },

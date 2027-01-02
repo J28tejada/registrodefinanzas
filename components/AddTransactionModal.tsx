@@ -283,7 +283,7 @@ export default function AddTransactionModal({
     <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
 
-      <div className="relative w-full md:max-w-lg vidrio border border-t-borde-luz border-linea md:rounded-2xl rounded-t-2xl shadow-2xl max-h-[95vh] overflow-y-auto">
+      <div className="relative w-full md:max-w-lg vidrio border border-t-borde-luz border-linea md:rounded-2xl rounded-t-2xl shadow-2xl max-h-[95vh] overflow-y-auto overscroll-contain">
         {/* z-10: sin él la cabecera queda en el fondo del apilado y cualquier
             elemento posicionado del formulario —el botón "Hablar", que es
             `relative`— se pinta ENCIMA del título al desplazar el modal. Estar
@@ -466,7 +466,7 @@ export default function AddTransactionModal({
             </button>
 
             {categoriasAbiertas && (
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-x-2 gap-y-3 max-h-56 overflow-y-auto pt-2 pr-1">
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-x-2 gap-y-3 max-h-56 overflow-y-auto overscroll-contain pt-2 pr-1">
                 {/* Primera de la grilla: se elige justo cuando no se sabe cuál
                     otra elegir, y buscarla al final de la lista sería castigar
                     al que no sabe. */}
