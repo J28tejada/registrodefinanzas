@@ -9,6 +9,7 @@ import {
 import { useFormatters } from '@/components/SettingsContext';
 import { useLedger } from '@/components/LedgerContext';
 import { ShoppingListWithTotals, ShoppingTripWithTotals } from '@/lib/types';
+import { controlDeCarga } from '@/lib/carga';
 
 /**
  * Dos cosas separadas en una pantalla, y el orden importa.
@@ -26,6 +27,7 @@ export default function ShoppingPage() {
   const [trips, setTrips] = useState<ShoppingTripWithTotals[]>([]);
   const [lists, setLists] = useState<ShoppingListWithTotals[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState('');
   const [verCerradas, setVerCerradas] = useState(false);
 
@@ -37,7 +39,8 @@ export default function ShoppingPage() {
   const cuentaId = currentLedger?.id ?? ledgers[0]?.id ?? null;
 
   const cargar = useCallback(async () => {
-    setCargando(true);
+    const carga = pedirCarga(`${currentLedger?.id}|${verCerradas}`);
+    let ok = false;
     try {
       const p = new URLSearchParams();
       if (currentLedger) p.set('ledger_id', currentLedger.id);
@@ -49,16 +52,19 @@ export default function ShoppingPage() {
         fetch(`/api/shopping?${p}`),
       ]);
       const [dt, dl] = await Promise.all([rt.json(), rl.json()]);
+      if (!carga.vigente()) return;
       if (!rt.ok) { setError(dt.error ?? 'No se pudieron cargar las compras'); return; }
       setTrips(dt.trips ?? []);
       setLists(rl.ok ? dl.lists ?? [] : []);
+      ok = true;
       setError('');
     } catch {
+      if (!carga.vigente()) return;
       setError('No se pudo cargar');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [currentLedger, verCerradas]);
+  }, [currentLedger?.id, verCerradas, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar]);
 

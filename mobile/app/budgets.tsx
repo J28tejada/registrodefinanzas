@@ -19,6 +19,7 @@ import { limitesDelMes } from '@compartido/format';
 import { BudgetProgress } from '@compartido/types';
 import { useColores } from '../lib/colores';
 import { TECLADO_CON_LISTO } from '../componentes/BarraDelTeclado';
+import { controlDeCarga } from '@compartido/carga';
 
 /** El gemelo de app/budgets/page.tsx. */
 export default function Presupuestos() {
@@ -34,6 +35,7 @@ export default function Presupuestos() {
   // Los que quedaron sin cuenta: solo para avisar cuando se está mirando una.
   const [sinCuenta, setSinCuenta] = useState<BudgetProgress[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState('');
 
   const [categoria, setCategoria] = useState('');
@@ -48,7 +50,8 @@ export default function Presupuestos() {
 
   const cargar = useCallback(async () => {
     if (!usuario) return;
-    setCargando(true);
+    const carga = pedirCarga(`${usuario}|${mes}|${currentLedger?.id}`);
+    let ok = false;
     setError('');
     try {
       const d = db(usuario);
@@ -59,14 +62,17 @@ export default function Presupuestos() {
         getBudgetProgress(d, start, end, currentLedger?.id),
         currentLedger ? getBudgetProgress(d, start, end, null) : Promise.resolve([]),
       ]);
+      if (!carga.vigente()) return;
       setBudgets(propios);
       setSinCuenta(globales);
+      ok = true;
     } catch (err) {
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'Error al cargar');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [usuario, mes, currentLedger]);
+  }, [usuario, mes, currentLedger?.id, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar, transactionVersion]);
 

@@ -28,6 +28,15 @@ igual. Las mismas 24 pantallas.
 - Cada pantalla o componente del teléfono dice arriba de qué archivo de la web
   es gemelo.
 
+## Refrescar sin recargar
+
+Guardar, editar o borrar no puede tapar la pantalla ni mover el scroll. Las
+barras grises (`cargando`) son solo para cuando se pide OTRA cosa: otro mes,
+cuenta o filtro. Una pantalla que carga datos usa `controlDeCarga`
+(`lib/carga.ts`) con la clave de lo que pide, y depende de `currentLedger?.id`,
+nunca del objeto: cambia en cada guardado, con los saldos, y cargaba todo dos
+veces.
+
 ## Estados de cuenta: el repo es público
 
 Un estado de cuenta tiene nombre, número de cuenta, saldos y en qué gasta el

@@ -14,6 +14,7 @@ import { CardWithUsage, CARD_GROUPS, CARD_KIND_LABEL, LEDGER_COLOR_MAP, llevaSal
 import { avisosDeTarjetas } from '@/lib/tarjetas';
 import { resumenDeDiasParaPagar } from '@/lib/linea-de-tiempo';
 import { ENTRADAS } from '@/lib/extractos/textos-plan';
+import { controlDeCarga } from '@/lib/carga';
 
 export default function CardsPage() {
   const fmt = useFormatters();
@@ -23,25 +24,30 @@ export default function CardsPage() {
   const [cards, setCards] = useState<CardWithUsage[]>([]);
   const [verArchivadas, setVerArchivadas] = useState(false);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState('');
   const [creando, setCreando] = useState(false);
 
   const cargar = useCallback(async () => {
-    setCargando(true);
+    const carga = pedirCarga(`${mes}|${verArchivadas}`);
+    let ok = false;
     setError('');
     try {
       const params = new URLSearchParams({ month: mes });
       if (verArchivadas) params.set('archivadas', '1');
       const res = await fetch(`/api/cards?${params}`);
       const datos = await res.json();
+      if (!carga.vigente()) return;
       if (!res.ok) { setError(datos.error ?? 'No se pudo cargar la billetera'); return; }
       setCards(datos.cards ?? []);
+      ok = true;
     } catch (err) {
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'No se pudo cargar la billetera');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [mes, verArchivadas]);
+  }, [mes, verArchivadas, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar, transactionVersion]);
 

@@ -10,6 +10,7 @@ import { useFormatters } from '@/components/SettingsContext';
 import { useLedger } from '@/components/LedgerContext';
 import { Summary, TransactionType } from '@/lib/types';
 import { limitesDelMes } from '@/lib/format';
+import { controlDeCarga } from '@/lib/carga';
 
 export default function StatsPage() {
   const fmt = useFormatters();
@@ -19,26 +20,31 @@ export default function StatsPage() {
   const [tipo, setTipo] = useState<TransactionType>('expense');
   const [summary, setSummary] = useState<Summary | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState('');
 
   const { start, end } = limitesDelMes(`${mes}-01`);
 
   const cargar = useCallback(async () => {
-    setCargando(true);
+    const carga = pedirCarga(`${start}|${currentLedger?.id}`);
+    let ok = false;
     setError('');
     try {
       const params = new URLSearchParams({ startDate: start, endDate: end });
       if (currentLedger) params.set('ledger_id', currentLedger.id);
       const res = await fetch(`/api/summary?${params}`);
       const datos = await res.json();
+      if (!carga.vigente()) return;
       if (!res.ok) throw new Error(datos.error ?? 'No se pudieron cargar las estadísticas');
       setSummary(datos);
+      ok = true;
     } catch (err) {
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'No se pudieron cargar las estadísticas');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [start, end, currentLedger]);
+  }, [start, end, currentLedger?.id, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar, transactionVersion]);
 

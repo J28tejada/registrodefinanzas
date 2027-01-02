@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, TextInput, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,6 +24,7 @@ import {
 import {
   PASE, PedidoDeVuelta, textoDeDevueltos, textoDeElegidos, textoDePasados,
 } from '@compartido/pasar-de-cuenta';
+import { controlDeCarga } from '@compartido/carga';
 
 const PESTANAS: { value: TransactionType | ''; label: string }[] = [
   { value: '', label: 'Todos' },
@@ -50,6 +51,7 @@ export default function Movimientos() {
 
   const [movimientos, setMovimientos] = useState<Transaction[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState<string | null>(null);
 
   const [busqueda, setBusqueda] = useState('');
@@ -81,16 +83,17 @@ export default function Movimientos() {
   // sigue ahí un momento, y "Elegir todos" no puede agarrar esa.
   const clave = [currentLedger?.id, busqueda, tipo, categoria, desde, hasta].join('|');
   const [claveCargada, setClaveCargada] = useState('');
-  // La última consulta pedida: una anterior que llega tarde no pisa a la nueva.
-  const ultimaCarga = useRef(0);
+  // El id y no el objeto: al guardar cambian sus saldos, y con ellos el objeto,
+  // y eso volvía a pedir la lista entera una segunda vez.
+  const cuentaId = currentLedger?.id ?? '';
 
   const cargar = useCallback(async () => {
     if (!usuario) return;
-    const esta = ++ultimaCarga.current;
-    setCargando(true);
+    const carga = pedirCarga(`${usuario}|${clave}`);
+    let ok = false;
     setError(null);
     const filtros: TransactionFilters = {};
-    if (currentLedger) filtros.ledger_id = currentLedger.id;
+    if (cuentaId) filtros.ledger_id = cuentaId;
     if (busqueda) filtros.search = busqueda;
     if (tipo) filtros.type = tipo;
     if (categoria) filtros.category = categoria;
@@ -98,16 +101,17 @@ export default function Movimientos() {
     if (hasta) filtros.endDate = hasta;
     try {
       const lista = await getAllTransactions(db(usuario), filtros);
-      if (esta !== ultimaCarga.current) return;
+      if (!carga.vigente()) return;
       setMovimientos(lista);
       setClaveCargada(clave);
+      ok = true;
     } catch (err) {
-      if (esta !== ultimaCarga.current) return;
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'Error al cargar los movimientos.');
     } finally {
-      if (esta === ultimaCarga.current) setCargando(false);
+      carga.terminar(ok);
     }
-  }, [usuario, currentLedger, busqueda, tipo, categoria, desde, hasta, clave]);
+  }, [usuario, cuentaId, busqueda, tipo, categoria, desde, hasta, clave, pedirCarga]);
 
   // Con un respiro: escribir en el buscador no dispara una consulta por tecla.
   useEffect(() => {
@@ -123,6 +127,7 @@ export default function Movimientos() {
         onPress: async () => {
           if (!usuario) return;
           await deleteTransaction(db(usuario), id);
+          setMovimientos(antes => antes.filter(tx => tx.id !== id));
           cargar();
           refreshLedgers();
         },
@@ -131,7 +136,6 @@ export default function Movimientos() {
   };
 
   // Lo elegido en una cuenta no sigue elegido al mirar otra.
-  const cuentaId = currentLedger?.id ?? '';
   useEffect(() => { setElegidos(null); setPase(null); }, [cuentaId]);
 
   const alternar = (tx: Transaction) => setElegidos(antes => {

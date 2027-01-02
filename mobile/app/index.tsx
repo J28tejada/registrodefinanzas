@@ -24,6 +24,7 @@ import { POR_ASIGNAR, ResumenPorAsignar, resumirPorAsignar } from '@compartido/p
 import { ORDENES, OrdenDeMovimientos, filtrarYOrdenar } from '@compartido/movimientos-filtros';
 import { BudgetProgress, LEDGER_COLOR_MAP, Summary, Transaction } from '@compartido/types';
 import { useColores } from '../lib/colores';
+import { controlDeCarga } from '@compartido/carga';
 
 /** El gemelo de app/page.tsx. */
 export default function Tablero() {
@@ -62,13 +63,15 @@ export default function Tablero() {
   const [avisos, setAvisos] = useState<AvisoDeTarjeta[]>([]);
   const [porAsignar, setPorAsignar] = useState<ResumenPorAsignar | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<'all' | 'income' | 'expense'>('all');
   const [orden, setOrden] = useState<OrdenDeMovimientos>('recientes');
 
   const cargar = useCallback(async () => {
     if (!usuario) return;
-    setCargando(true);
+    const carga = pedirCarga(`${usuario}|${inicioDelMes}|${currentLedger?.id}`);
+    let ok = false;
     setError(null);
     try {
       const d = db(usuario);
@@ -80,19 +83,22 @@ export default function Tablero() {
         }),
         getBudgetProgress(d, inicioDelMes, finDelMes, currentLedger?.id),
       ]);
+      if (!carga.vigente()) return;
       setSummary(resumen);
       // El mes entero, no solo los últimos diez: filtrar o pedir "mayor
       // monto" sobre diez sueltos mostraba los más grandes de esos diez, no
       // los del mes.
       setRecientes(movimientos);
       setPresupuestos(topes);
+      ok = true;
     } catch (err) {
+      if (!carga.vigente()) return;
       // El motivo real: un "no se pudieron cargar los datos" no dice qué arreglar.
       setError(err instanceof Error ? err.message : 'Error al cargar los datos.');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [usuario, currentLedger?.id, inicioDelMes, finDelMes]);
+  }, [usuario, currentLedger?.id, inicioDelMes, finDelMes, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar, transactionVersion]);
 
@@ -129,6 +135,10 @@ export default function Tablero() {
     return () => { vigente = false; };
   }, [usuario, currentLedger?.id, transactionVersion]);
 
+  // El refresco ya no tapa el tablero con barras: el botón apagado es la señal.
+  const [refrescando, setRefrescando] = useState(false);
+  const refrescar = async () => { setRefrescando(true); await cargar(); setRefrescando(false); };
+
   const borrar = (id: string) => {
     // `confirm()` no existe en React Native: es un diálogo del sistema.
     Alert.alert('¿Eliminar esta transacción?', undefined, [
@@ -138,6 +148,8 @@ export default function Tablero() {
         onPress: async () => {
           if (!usuario) return;
           await deleteTransaction(db(usuario), id);
+          // La fila se va ya; los totales llegan con el refresco.
+          setRecientes(antes => antes.filter(tx => tx.id !== id));
           cargar();
           refreshLedgers();
         },
@@ -186,7 +198,8 @@ export default function Tablero() {
           </View>
         </View>
         <View className="flex-row gap-2">
-          <Pressable onPress={cargar} className="p-2 active:bg-hundido rounded-lg">
+          <Pressable onPress={refrescar} disabled={refrescando} className="p-2 active:bg-hundido rounded-lg"
+            style={refrescando ? { opacity: 0.3 } : undefined}>
             <RefreshCw size={16} color={paleta.tinta2} />
           </Pressable>
           <Pressable

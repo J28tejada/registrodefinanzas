@@ -7,6 +7,7 @@ import { useFormatters } from '@/components/SettingsContext';
 import { useLedger } from '@/components/LedgerContext';
 import { useCategories } from '@/components/CategoriesContext';
 import { BudgetProgress } from '@/lib/types';
+import { controlDeCarga } from '@/lib/carga';
 
 export default function BudgetsPage() {
   const fmt = useFormatters();
@@ -18,6 +19,7 @@ export default function BudgetsPage() {
   // Los que quedaron sin cuenta: solo para avisar cuando se está mirando una.
   const [sinCuenta, setSinCuenta] = useState<BudgetProgress[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState('');
 
   const [categoria, setCategoria] = useState('');
@@ -31,7 +33,8 @@ export default function BudgetsPage() {
   const [errorCat, setErrorCat] = useState('');
 
   const cargar = useCallback(async () => {
-    setCargando(true);
+    const carga = pedirCarga(`${mes}|${currentLedger?.id}`);
+    let ok = false;
     setError('');
     try {
       const cuenta = currentLedger ? `&ledger_id=${currentLedger.id}` : '';
@@ -43,14 +46,18 @@ export default function BudgetsPage() {
       ]);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'No se pudieron cargar los presupuestos');
+      const globales = resSin?.ok ? (await resSin.json()).budgets ?? [] : [];
+      if (!carga.vigente()) return;
       setBudgets(data.budgets);
-      setSinCuenta(resSin?.ok ? (await resSin.json()).budgets ?? [] : []);
+      setSinCuenta(globales);
+      ok = true;
     } catch (err) {
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'Error al cargar');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [mes, currentLedger]);
+  }, [mes, currentLedger?.id, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar, transactionVersion]);
 

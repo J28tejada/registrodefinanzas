@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
+import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Plus, Search, CalendarDays, X, Loader2, ChevronLeft, ChevronRight, ListChecks } from 'lucide-react';
 import TransactionList from '@/components/TransactionList';
@@ -17,6 +17,7 @@ import {
 import {
   PASE, PedidoDeVuelta, ResultadoDeVuelta, textoDeDevueltos, textoDeElegidos, textoDePasados,
 } from '@/lib/pasar-de-cuenta';
+import { controlDeCarga } from '@/lib/carga';
 
 const TYPE_TABS: { value: TransactionType | ''; label: string }[] = [
   { value: '', label: 'Todos' },
@@ -45,6 +46,7 @@ function TransactionsInner() {
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setLoading));
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Transaction | null>(null);
@@ -92,15 +94,16 @@ function TransactionsInner() {
   // sigue ahí un momento, y "Elegir todos" no puede agarrar esa.
   const filtros = [currentLedger?.id, search, typeFilter, categoryFilter, startDate, endDate].join('|');
   const [filtrosCargados, setFiltrosCargados] = useState('');
-  // La última consulta pedida: una anterior que llega tarde no pisa a la nueva.
-  const ultimaCarga = useRef(0);
+  // El id y no el objeto: al guardar cambian sus saldos, y con ellos el objeto,
+  // y eso volvía a pedir la lista entera una segunda vez.
+  const cuentaId = currentLedger?.id ?? '';
 
   const load = useCallback(async () => {
     if (!paramsLoaded) return;
-    const esta = ++ultimaCarga.current;
-    setLoading(true);
+    const carga = pedirCarga(filtros);
+    let ok = false;
     const params = new URLSearchParams();
-    if (currentLedger) params.set('ledger_id', currentLedger.id);
+    if (cuentaId) params.set('ledger_id', cuentaId);
     if (search) params.set('search', search);
     if (typeFilter) params.set('type', typeFilter);
     if (categoryFilter) params.set('category', categoryFilter);
@@ -110,24 +113,26 @@ function TransactionsInner() {
     try {
       const res = await fetch(`/api/transactions?${params}`);
       const data = await res.json();
-      if (esta !== ultimaCarga.current) return;
+      if (!carga.vigente()) return;
       setFiltrosCargados(filtros);
       if (!res.ok || data.error) {
         // El motivo real: un mensaje genérico no dice qué hay que arreglar.
         setError(data.error ?? 'No se pudieron cargar las transacciones.');
-        setTransactions([]);
+        // Un refresco que falla no borra lo que ya se estaba viendo.
+        if (!carga.deFondo) setTransactions([]);
       } else {
         setError(null);
         setTransactions(Array.isArray(data) ? data : []);
+        ok = true;
       }
     } catch (err) {
-      if (esta !== ultimaCarga.current) return;
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'Error al cargar los datos.');
-      setTransactions([]);
+      if (!carga.deFondo) setTransactions([]);
     } finally {
-      if (esta === ultimaCarga.current) setLoading(false);
+      carga.terminar(ok);
     }
-  }, [search, typeFilter, categoryFilter, startDate, endDate, currentLedger, paramsLoaded, transactionVersion, filtros]);
+  }, [search, typeFilter, categoryFilter, startDate, endDate, cuentaId, paramsLoaded, transactionVersion, filtros, pedirCarga]);
 
   useEffect(() => {
     const timeout = setTimeout(load, 300);
@@ -136,7 +141,8 @@ function TransactionsInner() {
 
   const handleDelete = async (id: string) => {
     if (!confirm('¿Eliminar esta transacción?')) return;
-    await fetch(`/api/transactions/${id}`, { method: 'DELETE' });
+    const res = await fetch(`/api/transactions/${id}`, { method: 'DELETE' });
+    if (res.ok) setTransactions(antes => antes.filter(tx => tx.id !== id));
     load();
     refreshLedgers();
   };
@@ -144,7 +150,6 @@ function TransactionsInner() {
   const handleSave = () => { load(); refreshLedgers(); };
 
   // Lo elegido en una cuenta no sigue elegido al mirar otra.
-  const cuentaId = currentLedger?.id ?? '';
   useEffect(() => { setElegidos(null); setPase(null); }, [cuentaId]);
 
   const alternar = (tx: Transaction) => setElegidos(antes => {

@@ -9,6 +9,7 @@ import { useFormatters } from '@/components/SettingsContext';
 import { useLedger } from '@/components/LedgerContext';
 import { useCategories } from '@/components/CategoriesContext';
 import { DebtProgress } from '@/lib/types';
+import { controlDeCarga } from '@/lib/carga';
 
 export default function DebtsPage() {
   const fmt = useFormatters();
@@ -18,25 +19,30 @@ export default function DebtsPage() {
   const [mes, setMes] = useState<string>(() => fmt.today().slice(0, 7));
   const [debts, setDebts] = useState<DebtProgress[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState('');
 
   const [creando, setCreando] = useState(false);
   const [pagando, setPagando] = useState<string | null>(null);
 
   const cargar = useCallback(async () => {
-    setCargando(true);
+    const carga = pedirCarga(mes);
+    let ok = false;
     setError('');
     try {
       const res = await fetch(`/api/debts?month=${mes}`);
       const datos = await res.json();
+      if (!carga.vigente()) return;
       if (!res.ok) { setError(datos.error ?? 'No se pudieron cargar las deudas'); return; }
       setDebts(datos.debts ?? []);
+      ok = true;
     } catch (err) {
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'No se pudieron cargar las deudas');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [mes]);
+  }, [mes, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar, transactionVersion]);
 

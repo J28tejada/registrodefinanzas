@@ -17,6 +17,7 @@ import { limitesDelMes } from '@/lib/format';
 import { AvisoDeTarjeta } from '@/lib/tarjetas';
 import { POR_ASIGNAR, ResumenPorAsignar, resumirPorAsignar } from '@/lib/por-asignar';
 import { ORDENES, OrdenDeMovimientos, filtrarYOrdenar } from '@/lib/movimientos-filtros';
+import { controlDeCarga } from '@/lib/carga';
 
 export default function DashboardPage() {
   const { currentLedger, refreshLedgers, transactionVersion } = useLedger();
@@ -53,6 +54,7 @@ export default function DashboardPage() {
   const [recent, setRecent] = useState<Transaction[]>([]);
   const [budgets, setBudgets] = useState<BudgetProgress[]>([]);
   const [loading, setLoading] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setLoading));
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Transaction | null>(null);
@@ -61,21 +63,27 @@ export default function DashboardPage() {
   const [avisos, setAvisos] = useState<AvisoDeTarjeta[]>([]);
   const [porAsignar, setPorAsignar] = useState<ResumenPorAsignar | null>(null);
 
+  // El id y no el objeto: al guardar cambian sus saldos, y con ellos el objeto,
+  // y eso volvía a cargar el tablero entero una segunda vez.
+  const cuentaId = currentLedger?.id;
+
   const load = useCallback(async () => {
-    setLoading(true);
+    const carga = pedirCarga(`${monthStart}|${cuentaId}`);
+    let ok = false;
     setError(null);
     try {
       const params = new URLSearchParams({ startDate: monthStart, endDate: monthEnd });
-      if (currentLedger) params.set('ledger_id', currentLedger.id);
+      if (cuentaId) params.set('ledger_id', cuentaId);
 
       const [sumRes, txRes, budRes] = await Promise.all([
         fetch(`/api/summary?${params}`),
         fetch(`/api/transactions?${params}`),
         // Con la cuenta puesta: un tope del hogar no tiene nada que hacer en el
         // panel de la cuenta personal.
-        fetch(`/api/budgets?month=${monthStart.slice(0, 7)}${currentLedger ? `&ledger_id=${currentLedger.id}` : ''}`),
+        fetch(`/api/budgets?month=${monthStart.slice(0, 7)}${cuentaId ? `&ledger_id=${cuentaId}` : ''}`),
       ]);
       const [sumData, txData, budData] = await Promise.all([sumRes.json(), txRes.json(), budRes.json()]);
+      if (!carga.vigente()) return;
       if (!sumRes.ok || sumData.error) {
         // El motivo real: un "no se pudo conectar" genérico no dice qué arreglar.
         setError(sumData.error ?? 'No se pudieron cargar los datos.');
@@ -86,13 +94,15 @@ export default function DashboardPage() {
         // los del mes.
         setRecent(Array.isArray(txData) ? txData : []);
         setBudgets(budRes.ok && Array.isArray(budData.budgets) ? budData.budgets : []);
+        ok = true;
       }
     } catch (err) {
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'Error al cargar los datos.');
     } finally {
-      setLoading(false);
+      carga.terminar(ok);
     }
-  }, [monthStart, monthEnd, currentLedger, transactionVersion]);
+  }, [monthStart, monthEnd, cuentaId, transactionVersion, pedirCarga]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -119,17 +129,23 @@ export default function DashboardPage() {
   useEffect(() => {
     let vigente = true;
     const params = new URLSearchParams({ category: POR_ASIGNAR });
-    if (currentLedger) params.set('ledger_id', currentLedger.id);
+    if (cuentaId) params.set('ledger_id', cuentaId);
     fetch(`/api/transactions?${params}`)
       .then(r => (r.ok ? r.json() : []))
       .then(d => { if (vigente) setPorAsignar(resumirPorAsignar(Array.isArray(d) ? d : [])); })
       .catch(() => {});
     return () => { vigente = false; };
-  }, [currentLedger, transactionVersion]);
+  }, [cuentaId, transactionVersion]);
+
+  // El refresco ya no tapa el tablero con barras: el botón apagado es la señal.
+  const [refrescando, setRefrescando] = useState(false);
+  const refrescar = async () => { setRefrescando(true); await load(); setRefrescando(false); };
 
   const handleDelete = async (id: string) => {
     if (!confirm('¿Eliminar esta transacción?')) return;
-    await fetch(`/api/transactions/${id}`, { method: 'DELETE' });
+    const res = await fetch(`/api/transactions/${id}`, { method: 'DELETE' });
+    // La fila se va ya; los totales llegan con el refresco.
+    if (res.ok) setRecent(antes => antes.filter(tx => tx.id !== id));
     load();
     refreshLedgers();
   };
@@ -188,8 +204,9 @@ export default function DashboardPage() {
         </div>
         <div className="flex gap-2">
           <button
-            onClick={load}
-            className="p-2 text-tinta-2 hover:text-tinta hover:bg-hundido rounded-lg transition-colors"
+            onClick={refrescar}
+            disabled={refrescando}
+            className="p-2 text-tinta-2 hover:text-tinta hover:bg-hundido disabled:opacity-30 rounded-lg transition-colors"
           >
             <RefreshCw className="w-4 h-4" />
           </button>

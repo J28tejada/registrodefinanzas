@@ -20,6 +20,7 @@ import { resumenDeDiasParaPagar } from '@compartido/linea-de-tiempo';
 import { ENTRADAS } from '@compartido/extractos/textos-plan';
 import { CARD_GROUPS, CARD_KIND_LABEL, CardWithUsage, LEDGER_COLOR_MAP, llevaSaldo } from '@compartido/types';
 import { useColores } from '../../lib/colores';
+import { controlDeCarga } from '@compartido/carga';
 
 /** El gemelo de app/cards/page.tsx. */
 export default function Billetera() {
@@ -34,23 +35,29 @@ export default function Billetera() {
   const [verArchivadas, setVerArchivadas] = useState(false);
   const [creando, setCreando] = useState(false);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState('');
 
   const cargar = useCallback(async () => {
     if (!usuario) return;
-    setCargando(true);
+    const carga = pedirCarga(`${usuario}|${mes}|${verArchivadas}`);
+    let ok = false;
     setError('');
     try {
       const { start, end } = limitesDelMes(`${mes}-01`);
       // El saldo es el de hoy aunque se esté mirando un mes viejo: navegar a
       // marzo no cambia cuánto se debe ahora.
-      setCards(await getCardsWithUsage(db(usuario), start, end, verArchivadas, fmt.today()));
+      const medios = await getCardsWithUsage(db(usuario), start, end, verArchivadas, fmt.today());
+      if (!carga.vigente()) return;
+      setCards(medios);
+      ok = true;
     } catch (err) {
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'No se pudo cargar la billetera');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [usuario, mes, verArchivadas, fmt]);
+  }, [usuario, mes, verArchivadas, fmt, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar, transactionVersion]);
 

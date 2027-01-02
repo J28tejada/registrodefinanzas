@@ -20,6 +20,7 @@ import { leerDeudaNueva } from '@compartido/deudas-campos';
 import { DebtProgress } from '@compartido/types';
 import { useColores } from '../lib/colores';
 import { TECLADO_CON_LISTO } from '../componentes/BarraDelTeclado';
+import { controlDeCarga } from '@compartido/carga';
 
 /** El gemelo de app/debts/page.tsx. */
 export default function Deudas() {
@@ -33,6 +34,7 @@ export default function Deudas() {
   const [mes, setMes] = useState<string>(() => fmt.today().slice(0, 7));
   const [debts, setDebts] = useState<DebtProgress[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState('');
 
   const [creando, setCreando] = useState(false);
@@ -40,17 +42,22 @@ export default function Deudas() {
 
   const cargar = useCallback(async () => {
     if (!usuario) return;
-    setCargando(true);
+    const carga = pedirCarga(`${usuario}|${mes}`);
+    let ok = false;
     setError('');
     try {
       const { start, end } = limitesDelMes(`${mes}-01`);
-      setDebts(await getDebtsProgress(db(usuario), start, end));
+      const deudas = await getDebtsProgress(db(usuario), start, end);
+      if (!carga.vigente()) return;
+      setDebts(deudas);
+      ok = true;
     } catch (err) {
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'No se pudieron cargar las deudas');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [usuario, mes]);
+  }, [usuario, mes, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar, transactionVersion]);
 

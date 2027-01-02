@@ -16,6 +16,7 @@ import {
 } from '@compartido/grafico-de-anillo';
 import { Summary, TransactionType } from '@compartido/types';
 import { useColores } from '../lib/colores';
+import { controlDeCarga } from '@compartido/carga';
 
 /** El gemelo de app/stats/page.tsx. */
 export default function Estadisticas() {
@@ -29,22 +30,28 @@ export default function Estadisticas() {
   const [tipo, setTipo] = useState<TransactionType>('expense');
   const [summary, setSummary] = useState<Summary | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState('');
 
   const { start, end } = limitesDelMes(`${mes}-01`);
 
   const cargar = useCallback(async () => {
     if (!usuario) return;
-    setCargando(true);
+    const carga = pedirCarga(`${usuario}|${start}|${currentLedger?.id}`);
+    let ok = false;
     setError('');
     try {
-      setSummary(await getSummary(db(usuario), currentLedger?.id, start, end));
+      const resumen = await getSummary(db(usuario), currentLedger?.id, start, end);
+      if (!carga.vigente()) return;
+      setSummary(resumen);
+      ok = true;
     } catch (err) {
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'No se pudieron cargar las estadísticas');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [usuario, start, end, currentLedger]);
+  }, [usuario, start, end, currentLedger?.id, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar, transactionVersion]);
 

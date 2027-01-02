@@ -16,6 +16,7 @@ import {
 } from '@compartido/db';
 import { ShoppingListWithTotals, ShoppingTripWithTotals } from '@compartido/types';
 import { useColores } from '../../lib/colores';
+import { controlDeCarga } from '@compartido/carga';
 
 /**
  * El gemelo de app/shopping/page.tsx.
@@ -35,6 +36,7 @@ export default function Supermercado() {
   const [trips, setTrips] = useState<ShoppingTripWithTotals[]>([]);
   const [lists, setLists] = useState<ShoppingListWithTotals[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [pedirCarga] = useState(() => controlDeCarga(setCargando));
   const [error, setError] = useState('');
   const [verCerradas, setVerCerradas] = useState(false);
 
@@ -47,7 +49,8 @@ export default function Supermercado() {
 
   const cargar = useCallback(async () => {
     if (!usuario) return;
-    setCargando(true);
+    const carga = pedirCarga(`${usuario}|${currentLedger?.id}|${verCerradas}`);
+    let ok = false;
     try {
       const datos = db(usuario);
       const [t, l] = await Promise.all([
@@ -56,15 +59,18 @@ export default function Supermercado() {
         }),
         getShoppingLists(datos, currentLedger?.id ?? null),
       ]);
+      if (!carga.vigente()) return;
       setTrips(t);
       setLists(l);
+      ok = true;
       setError('');
     } catch (err) {
+      if (!carga.vigente()) return;
       setError(err instanceof Error ? err.message : 'No se pudo cargar');
     } finally {
-      setCargando(false);
+      carga.terminar(ok);
     }
-  }, [usuario, currentLedger, verCerradas]);
+  }, [usuario, currentLedger?.id, verCerradas, pedirCarga]);
 
   useEffect(() => { cargar(); }, [cargar]);
 
