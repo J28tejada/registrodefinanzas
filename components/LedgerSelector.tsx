@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { X, Plus, Check, Pencil, Trash2, LayoutGrid, Users, Crown } from 'lucide-react';
 import { useLedger } from './LedgerContext';
-import { useFormatters } from './SettingsContext';
 import LedgerMembers from './LedgerMembers';
 import { Ledger, LedgerWithStats, LedgerColor, LEDGER_COLOR_MAP } from '@/lib/types';
 
@@ -20,7 +19,6 @@ interface LedgerCardProps {
 
 function LedgerCard({ ledger, isActive, onSelect, onEdit, onDelete, onManageMembers }: LedgerCardProps) {
   const color = LEDGER_COLOR_MAP[ledger.color];
-  const fmt = useFormatters();
   const esDueno = ledger.role === 'owner';
   const compartida = ledger.memberCount > 1;
 
@@ -82,15 +80,13 @@ function LedgerCard({ ledger, isActive, onSelect, onEdit, onDelete, onManageMemb
         </div>
       </div>
 
+      {/* Solo el nombre, a pedido del dueño: ni el saldo ni cuántos movimientos
+          tiene se muestran al cambiar de cuenta. */}
       <div className="px-0.5">
         <div className="flex items-center gap-1">
           <p className="text-sm font-medium text-tinta truncate">{ledger.name}</p>
           {esDueno && <Crown className="w-3 h-3 text-aviso flex-shrink-0" />}
         </div>
-        <p className={`text-xs font-semibold ${ledger.balance >= 0 ? 'text-acento' : 'text-peligro'}`}>
-          {fmt.money(ledger.balance)}
-        </p>
-        <p className="text-xs text-tinta-2">{ledger.transactionCount} transacciones</p>
       </div>
     </div>
   );
