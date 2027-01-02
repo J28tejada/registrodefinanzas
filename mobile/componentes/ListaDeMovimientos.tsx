@@ -10,6 +10,8 @@ import { useCuenta } from './ContextoDeCuenta';
 import { useSesion } from './ContextoDeSesion';
 import { LEDGER_COLOR_MAP, Transaction, TransactionSource } from '@compartido/types';
 import { esPorAsignar } from '@compartido/por-asignar';
+import { faltaLaCuenta } from '@compartido/cuadre';
+import { preguntaDeCuenta } from '@compartido/cuadre-textos';
 import { useColores } from '../lib/colores';
 
 /**
@@ -44,7 +46,7 @@ export default function ListaDeMovimientos({
   onAlternar?: (tx: Transaction) => void;
 }) {
   const paleta = useColores();
-  const { currentLedger, ledgers } = useCuenta();
+  const { currentLedger, ledgers, inicioDelCuadre } = useCuenta();
   const { dibujoDe } = useCategorias();
   const { session } = useSesion();
   const fmt = useFormatters();
@@ -144,10 +146,15 @@ export default function ListaDeMovimientos({
                   </>
                 ) : null}
 
-                {tx.payment_method ? (
+                {/* Lo que falta pesa más que el nombre: una débito sin unir
+                    tiene nombre y tampoco dice de qué cuenta salió. */}
+                {tx.payment_method || faltaLaCuenta(tx, inicioDelCuadre, miId) ? (
                   <>
                     <Texto className="text-xs text-tinta-2">·</Texto>
-                    <Texto className="text-xs text-tinta-2">{tx.payment_method}</Texto>
+                    {tx.payment_method ? <Texto className="text-xs text-tinta-2">{tx.payment_method}</Texto> : null}
+                    {faltaLaCuenta(tx, inicioDelCuadre, miId) ? (
+                      <Texto className="text-xs text-aviso font-medium">{preguntaDeCuenta(tx.type)}</Texto>
+                    ) : null}
                   </>
                 ) : null}
 

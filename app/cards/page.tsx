@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
-  CreditCard, Plus, AlertCircle, ChevronLeft, ChevronRight, ChevronRight as Flecha, FileUp,
+  CreditCard, Plus, AlertCircle, ChevronLeft, ChevronRight, ChevronRight as Flecha, FileUp, Scale,
 } from 'lucide-react';
 import CardForm from '@/components/CardForm';
 import CardAlerts from '@/components/CardAlerts';
@@ -15,6 +15,7 @@ import { avisosDeTarjetas } from '@/lib/tarjetas';
 import { resumenDeDiasParaPagar } from '@/lib/linea-de-tiempo';
 import { ENTRADAS } from '@/lib/extractos/textos-plan';
 import { controlDeCarga } from '@/lib/carga';
+import { CUADRE } from '@/lib/cuadre-textos';
 
 export default function CardsPage() {
   const fmt = useFormatters();
@@ -83,6 +84,15 @@ export default function CardsPage() {
           {/* Secundario, de vidrio: importar es de una vez al mes, "Nueva" es
               lo que se viene a hacer acá. En el teléfono queda solo el ícono,
               igual que "Nueva", y el nombre entero va en el title. */}
+          <Link
+            href="/cuadre"
+            title={CUADRE.titulo}
+            aria-label={CUADRE.titulo}
+            className="px-[11px] py-2 bg-panel border border-t-borde-luz border-linea-fuerte hover:bg-presionado text-tinta rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5"
+          >
+            <Scale className="w-4 h-4" />
+            <span className="hidden sm:inline">{CUADRE.titulo}</span>
+          </Link>
           <Link
             href="/cards/importar"
             title={ENTRADAS.botonCompleto}
@@ -237,9 +247,13 @@ function FilaTarjeta({
             {card.archived && ' · archivada'}
           </p>
         </div>
+        {/* En una cuenta con saldo, lo que hay: es la pregunta. Lo gastado en el
+            mes baja a la línea chica. */}
         <div className="text-right flex-shrink-0">
-          <p className="text-sm font-semibold text-tinta tabular-nums">{money(card.gastoDelMes)}</p>
-          <p className="text-2xs text-tinta-2">{card.usos} mov.</p>
+          <p className="text-sm font-semibold text-tinta tabular-nums">{money(card.saldo ?? card.gastoDelMes)}</p>
+          <p className="text-2xs text-tinta-2">
+            {card.saldo !== null ? `${money(card.gastoDelMes)} gastado` : `${card.usos} mov.`}
+          </p>
         </div>
         <Flecha className="w-4 h-4 text-tinta-3 flex-shrink-0" />
       </div>

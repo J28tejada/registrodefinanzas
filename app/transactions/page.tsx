@@ -18,6 +18,7 @@ import {
   PASE, PedidoDeVuelta, ResultadoDeVuelta, textoDeDevueltos, textoDeElegidos, textoDePasados,
 } from '@/lib/pasar-de-cuenta';
 import { controlDeCarga } from '@/lib/carga';
+import { TRASPASO } from '@/lib/cuadre-textos';
 
 const TYPE_TABS: { value: TransactionType | ''; label: string }[] = [
   { value: '', label: 'Todos' },
@@ -148,6 +149,11 @@ function TransactionsInner() {
   };
 
   const handleSave = () => { load(); refreshLedgers(); };
+  // Un gasto que pasó a traspaso sale de esta lista: sin decirlo, parece borrado.
+  const alGuardarDelFormulario = (_tx?: Transaction, traspaso?: boolean) => {
+    setPase(traspaso ? { texto: TRASPASO.guardado, vuelta: null } : null);
+    handleSave();
+  };
 
   // Lo elegido en una cuenta no sigue elegido al mirar otra.
   useEffect(() => { setElegidos(null); setPase(null); }, [cuentaId]);
@@ -471,7 +477,7 @@ function TransactionsInner() {
       <AddTransactionModal
         isOpen={modalOpen}
         onClose={() => { setModalOpen(false); setEditing(null); }}
-        onSave={handleSave}
+        onSave={alGuardarDelFormulario}
         editingTransaction={editing}
       />
     </div>

@@ -13,7 +13,7 @@ import type { Card } from '@/lib/types';
 import type { EstadoDelCorreo } from '@/lib/db';
 import type { Aprendido } from '@/lib/extractos/tipos';
 import type { TipoDeCorreo } from '@/lib/correos/leer';
-import { borradorDelCorreo, tipoDeMovimiento, type CorreoPorConfirmar } from '@/lib/correos/sugerir';
+import { borradorDelCorreo, tipoDeMovimiento, traspasoDelCorreo, type CorreoPorConfirmar } from '@/lib/correos/sugerir';
 import { CORREO, metaDe, pistasDe, textoRevisado, tituloPorConfirmar } from '@/lib/correos/textos';
 
 /** Más vieja que esto, la revisión se hace sola al abrir: el cron de 3 horas puede no estar configurado. */
@@ -135,7 +135,9 @@ function EmailPageInner() {
   const anotar = (c: CorreoPorConfirmar) => {
     const { tipo, borrador } = borradorDelCorreo(c, categorias, aprendido, cards);
     nuevoMovimiento(tipo, borrador, tx => {
-      marcar(c.id, { estado: 'anotado', transaction_id: tx.id }).catch(() => cargarCorreos());
+      // El traspaso confirma su aviso en el mismo paso en que se guarda.
+      if (tx) marcar(c.id, { estado: 'anotado', transaction_id: tx.id }).catch(() => cargarCorreos());
+      else { cargarCorreos(); cargarEstado(); }
       refreshLedgers();
     });
   };
@@ -271,7 +273,7 @@ function EmailPageInner() {
                 {correos.map(c => {
                   const Icono = ICONO[c.tipo];
                   const entra = tipoDeMovimiento(c) === 'income';
-                  const pistas = pistasDe(c, fmt.date);
+                  const pistas = pistasDe(c, fmt.date, traspasoDelCorreo(c, cards) !== null);
                   return (
                     <li key={c.id} className="flex gap-3 px-4 py-3 border-t border-linea">
                       <div className="w-9 h-9 bg-hundido rounded-lg flex items-center justify-center flex-shrink-0">

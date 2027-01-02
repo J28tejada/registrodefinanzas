@@ -114,7 +114,7 @@ export const HERRAMIENTAS = [
         descripcion: { type: 'string', maxLength: 200 },
         fecha: { ...FECHA, description: 'YYYY-MM-DD. Por defecto hoy, en la zona horaria del usuario.' },
         hora: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'HH:MM, si se sabe (ej. la del aviso del banco).' },
-        medio_de_pago_id: { type: 'string', description: 'Solo para gastos: la tarjeta o cuenta con que se pagó (listar_medios_de_pago).' },
+        medio_de_pago_id: { type: 'string', description: 'La tarjeta, cuenta o efectivo con que se pagó un gasto, o a donde entró un ingreso (listar_medios_de_pago). Es lo que mueve el saldo de esa cuenta: si el usuario no lo dijo, preguntáselo.' },
         anotar_aunque_se_repita: { type: 'boolean', description: 'Anotar aunque haya uno parecido. Solo si el usuario lo confirmó.' },
       },
       required: ['cuenta_id', 'tipo', 'monto', 'categoria'],
@@ -416,11 +416,10 @@ async function anotarMovimiento(ops: Operaciones, a: Args): Promise<ResultadoDeH
   const hora = texto(a, 'hora', 5);
   if (hora && !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) throw new ErrorDeHerramienta('"hora" va como HH:MM.');
 
-  // Igual que el formulario: la tarjeta es de los gastos; un ingreso no se "paga con".
+  // Igual que el formulario: con qué se pagó un gasto, o a qué cuenta entró un ingreso.
   const medioId = texto(a, 'medio_de_pago_id', 64);
   let tarjeta: Card | undefined;
   if (medioId) {
-    if (t === 'income') throw new ErrorDeHerramienta('Un ingreso no lleva medio de pago.');
     tarjeta = (await ops.tarjetas(true)).find(c => c.id === medioId);
     if (!tarjeta) throw new ErrorDeHerramienta('Ese medio de pago no existe. Mirá listar_medios_de_pago.');
   }

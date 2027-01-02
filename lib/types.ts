@@ -160,6 +160,8 @@ export interface TransactionFilters {
   category?: string;
   /** Lo pagado con una tarjeta concreta. */
   card_id?: string;
+  /** O con cualquiera de estas: una cuenta de banco y las de débito que salen de ella. */
+  card_ids?: string[];
   startDate?: string;
   endDate?: string;
   search?: string;
@@ -227,10 +229,14 @@ export interface Card {
   statement_day: number | null;
   /** Día del mes en que vence el pago, 1–31. */
   due_day: number | null;
-  /** Lo que ya se debía cuando la tarjeta entró a la app. */
+  /** Lo que ya se debía (crédito) o lo que había (banco, efectivo) al empezar a seguirla acá. */
   opening_balance: number;
   /** Desde cuándo cuentan los movimientos. Antes de eso ya está en el saldo. */
   opening_date: string | null;
+  /** A qué hora se miró ese saldo, 'HH:MM'. Null = al comienzo del día. */
+  opening_time?: string | null;
+  /** En una de débito, la cuenta de banco de la que sale la plata. */
+  account_id?: string | null;
   /** Avisar cuando se acercan el corte y el pago. */
   alerts: boolean;
   /**
@@ -250,7 +256,8 @@ export interface Card {
 export type NuevaCard =
   Pick<Card, 'name' | 'kind' | 'last4' | 'issuer' | 'color'> &
   Partial<Pick<Card,
-    'credit_limit' | 'statement_day' | 'due_day' | 'opening_balance' | 'opening_date' | 'alerts'>>;
+    'credit_limit' | 'statement_day' | 'due_day' | 'opening_balance' | 'opening_date' | 'opening_time'
+    | 'account_id' | 'alerts'>>;
 
 /** Una tarjeta de crédito tiene ciclo; una de débito o el efectivo, no. */
 export function llevaSaldo(card: Pick<Card, 'kind'>): boolean {
@@ -312,6 +319,11 @@ export interface CardWithUsage extends Card {
   gastoDelMes: number;
   /** El estado de cuenta. Solo en las de crédito: las demás no deben nada. */
   balance: CardBalance | null;
+  /**
+   * Cuánto hay ahora, en las de banco y el efectivo. Null si todavía no tiene
+   * saldo inicial: sin un punto de partida, cualquier número sería inventado.
+   */
+  saldo: number | null;
 }
 
 /**
@@ -328,6 +340,27 @@ export interface CardPayment {
   date: string;
   /** De dónde salió la plata: la cuenta de ahorro, el efectivo. Opcional. */
   source_card_id: string | null;
+  /** 'HH:MM', si se sabe. */
+  hora?: string | null;
+  notes: string;
+  created_at: string;
+}
+
+/**
+ * Plata que pasó de una cuenta propia a otra: ni gasto ni ingreso.
+ *
+ * Se guarda en dos tablas según a dónde va —a una de crédito es un pago y vive
+ * en `card_payments`—, pero para la persona es una sola cosa, y así se lee.
+ */
+export interface Traspaso {
+  clase: 'traspaso' | 'pago';
+  id: string;
+  /** Null solo en un pago viejo de tarjeta que no dijo de dónde salió. */
+  from_card_id: string | null;
+  to_card_id: string;
+  amount: number;
+  date: string;
+  hora: string | null;
   notes: string;
   created_at: string;
 }
@@ -351,8 +384,12 @@ export interface CardDetail {
   card: Card;
   /** El estado de cuenta, solo en las de crédito. */
   balance: CardBalance | null;
+  /** Cuánto hay ahora, en las de banco y el efectivo. Null sin saldo inicial. */
+  saldo: number | null;
   /** Los pagos hechos a la tarjeta, del más nuevo al más viejo. */
   payments: CardPayment[];
+  /** Lo que entró y salió de la cuenta en el período sin ser gasto ni ingreso. */
+  traspasos: Traspaso[];
   /** Gasto del período pedido. */
   spent: number;
   /** Movimientos del período. */
@@ -628,7 +665,15 @@ export interface BorradorDeMovimiento {
   hora?: string;
   /** Con qué origen se guarda: 'ai' para lo que vino del correo. */
   source?: TransactionSource;
+  /** En un traspaso: de qué cuenta propia sale y a cuál entra. */
+  from_card_id?: string;
+  to_card_id?: string;
+  /** El aviso del correo que se anota junto con el traspaso, en el mismo paso. */
+  email_id?: string;
 }
+
+/** Los tres botones del formulario. Un traspaso no es un movimiento: no cuenta como gasto ni ingreso. */
+export type TipoDelFormulario = TransactionType | 'traspaso';
 
 export interface EmailConnection {
   id: string;

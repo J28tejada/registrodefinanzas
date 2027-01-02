@@ -31,6 +31,7 @@ import {
   Summary,
   Transaction,
   TransactionFilters,
+  Traspaso,
   llevaSaldo,
   UserSettings,
   DEFAULT_SETTINGS,
@@ -56,8 +57,16 @@ import {
   ConsultaDeContexto, esUuid, leerConsultaDeContexto, leerPedidoDeImportacion,
 } from './extractos-campos';
 import type { MovimientoDeCorreo } from './correos/leer';
-import { cuentasMasUsadas, posibleRepetido, type CorreoGuardado, type CorreoPorConfirmar } from './correos/sugerir';
+import {
+  cuentasMasUsadas, posibleRepetido, tarjetaDelAviso, type CorreoGuardado, type CorreoPorConfirmar,
+} from './correos/sugerir';
+import { categoriaPara } from './extractos/categorizar';
 import type { CambioDeCorreo } from './correos-campos';
+import {
+  aRevisado, cuentaQueMueve, desdeCuando, esDelCuadre, estadoDe, explicar, historialDe, mediosDeLaCuenta, tieneSaldoPropio,
+  type AvisoDelCuadre, type Cuadre, type Momento, type MovimientoDeCuenta, type SaldoGuardado,
+} from './cuadre';
+import { TRASPASO_ERRORES, type PedidoDeSaldos, type PedidoDeTraspaso } from './cuadre-campos';
 import {
   avisoDeCorte, leerPedidoDePase, leerPedidoDeVuelta, planDeCategorias,
   type CategoriaPorCrear, type LugarAnterior, type PedidoDePase, type PedidoDeVuelta, type ResultadoDePase, type ResultadoDeVuelta,
@@ -556,6 +565,7 @@ export async function getAllTransactions(
   if (filters?.scope) q = q.eq('scope', filters.scope);
   if (filters?.category) q = q.eq('category', filters.category);
   if (filters?.card_id) q = q.eq('card_id', filters.card_id);
+  if (filters?.card_ids) q = q.in('card_id', filters.card_ids);
   if (filters?.startDate) q = q.gte('date', filters.startDate);
   if (filters?.endDate) q = q.lte('date', filters.endDate);
   if (filters?.search) {
@@ -678,7 +688,7 @@ export async function updateTransaction(
   datos: Partial<Omit<Transaction, 'id' | 'createdAt'>>,
 ): Promise<Transaction | null> {
   const campos: Record<string, unknown> = {};
-  for (const clave of ['ledger_id', 'type', 'scope', 'amount', 'category', 'subcategory', 'description', 'date', 'source', 'receipt_url', 'payment_method', 'card_id'] as const) {
+  for (const clave of ['ledger_id', 'type', 'scope', 'amount', 'category', 'subcategory', 'description', 'date', 'source', 'receipt_url', 'payment_method', 'card_id', 'hora'] as const) {
     if (datos[clave] !== undefined) campos[clave] = datos[clave];
   }
   if (Object.keys(campos).length === 0) return getTransactionById(db, id);
@@ -1856,6 +1866,9 @@ function filaACorreo(f: Record<string, unknown>): CorreoGuardado {
     leido_por: f.leido_por as CorreoGuardado['leido_por'],
     estado: f.estado as CorreoGuardado['estado'],
     transaction_id: (f.transaction_id as string) ?? null,
+    traspaso_id: (f.traspaso_id as string) ?? null,
+    card_payment_id: (f.card_payment_id as string) ?? null,
+    cargos: f.cargos_centavos == null ? null : Number(f.cargos_centavos),
     recibido: f.recibido as string,
   };
 }
@@ -1916,16 +1929,80 @@ export async function getAprendidoDelCorreo(db: Db): Promise<Aprendido[]> {
  * Confirma o descarta un aviso. Solo cambia uno que sigue pendiente: si el
  * otro teléfono ya lo confirmó, este no lo pisa y devuelve false.
  */
-export async function marcarCorreo(db: Db, id: string, cambio: CambioDeCorreo): Promise<boolean> {
+export async function marcarCorreo(
+  db: Db, id: string, cambio: CambioDeCorreo | { estado: 'anotado'; traspaso_id: string },
+): Promise<boolean> {
   const { data, error } = await db.supabase
     .from('email_movimientos')
-    .update(cambio.estado === 'anotado'
-      ? { estado: 'anotado', transaction_id: cambio.transaction_id }
-      : { estado: 'descartado' })
+    .update(cambio)
     .eq('user_id', db.userId).eq('id', id).eq('estado', 'pendiente')
     .select('id');
   if (error) fallar('No se pudo actualizar el aviso', error);
-  return (data ?? []).length > 0;
+  if ((data ?? []).length === 0) return false;
+  // El que se une a un traspaso es el aviso del banco que recibió: no cobra nada.
+  if ('transaction_id' in cambio) await anotarCargoDelAviso(db, id, cambio.transaction_id);
+  return true;
+}
+
+/**
+ * Las transferencias que llegaron de uno mismo y siguen sin anotarse, y los
+ * traspasos de esas fechas que ya tienen su aviso de llegada.
+ */
+export async function recibidasPorUnir(
+  db: Db, entre: { desde: string; hasta: string },
+): Promise<{ avisos: CorreoGuardado[]; unidos: Set<string> }> {
+  const { data, error } = await db.supabase
+    .from('email_movimientos').select('*')
+    .eq('user_id', db.userId).eq('tipo', 'transferencia_recibida').eq('propia', true)
+    .gte('fecha', entre.desde).lte('fecha', entre.hasta);
+  if (error) fallar('No se pudieron leer las transferencias entre cuentas', error);
+  const filas = ((data ?? []) as Record<string, unknown>[]).map(filaACorreo);
+  return {
+    avisos: filas.filter(c => c.estado === 'pendiente'),
+    unidos: new Set(filas.flatMap(c => c.traspaso_id ?? [])),
+  };
+}
+
+/**
+ * El impuesto y la comisión de una transferencia, como un gasto aparte. El banco
+ * también los cobra aparte: sumados al monto, la transferencia dejaría de
+ * coincidir con la línea del estado de cuenta.
+ *
+ * Va después de anotar el aviso y no puede deshacerlo: si falla, la
+ * transferencia igual quedó bien, y el cuadre muestra el impuesto que falta.
+ *
+ * `transactionId` es el gasto de la transferencia, para anotarlo en el mismo
+ * libro. Null = fue un traspaso, que no está en ninguno: va donde va el correo.
+ */
+async function anotarCargoDelAviso(db: Db, avisoId: string, transactionId: string | null): Promise<void> {
+  try {
+    const { data, error } = await db.supabase
+      .from('email_movimientos').select('*').eq('user_id', db.userId).eq('id', avisoId).maybeSingle();
+    if (error) throw new Error(error.message);
+    const aviso = data ? filaACorreo(data as Record<string, unknown>) : null;
+    if (!aviso?.cargos || aviso.moneda !== 'DOP') return;
+
+    const tx = transactionId ? await getTransactionById(db, transactionId) : null;
+    const libro = tx?.ledger_id ? await getLedgerById(db, tx.ledger_id) : await cuentaDelCorreo(db);
+    if (!libro) return;
+    const descripcion = aviso.tipo === 'retiro' ? 'Comisión del retiro' : 'Impuesto de la transferencia';
+    const categoria = categoriaPara(
+      { clase: 'fee', comercio: '', descripcion, matchKey: '' },
+      'expense', (await getCategories(db, libro.id)).filter(c => c.type === 'expense'), [], [],
+    );
+    const medio = tx?.card_id ?? tarjetaDelAviso(aviso, await getCards(db, true))?.id ?? null;
+    await createTransaction(db, {
+      ledger_id: libro.id, type: 'expense', scope: libro.type,
+      amount: aviso.cargos / 100,
+      category: categoria?.categoria ?? POR_ASIGNAR,
+      subcategory: categoria?.subcategoria ?? null,
+      description: descripcion, date: aviso.fecha, hora: aviso.hora,
+      source: 'ai', card_id: medio,
+    });
+  } catch {
+    // Sin el motivo: puede traer el monto, y los logs no dicen lo leído.
+    console.error('[correo] no se pudo anotar el cargo de una transferencia');
+  }
 }
 
 /** De estos ids de Gmail, los que ya se guardaron (pendientes, anotados o descartados). */
@@ -1967,6 +2044,7 @@ export async function guardarCorreosLeidos(
     match_key: l.movimiento.matchKey.slice(0, 60),
     ultimos4: l.movimiento.ultimos4,
     propia: l.movimiento.propia,
+    cargos_centavos: l.movimiento.cargos,
     leido_por: l.leido_por,
     recibido: l.recibido,
   }));
@@ -1978,6 +2056,11 @@ export async function guardarCorreosLeidos(
   // Sin la migración 0026 no hay columna para la hora: se guarda el aviso sin ella.
   if (faltaLaColumna(error, 'hora')) {
     for (const f of filas) delete f.hora;
+    ({ data, error } = await guardar());
+  }
+  // Ni sin la 0030 para el impuesto de la transferencia.
+  if (faltaLaColumna(error, 'cargos_centavos')) {
+    for (const f of filas) delete f.cargos_centavos;
     ({ data, error } = await guardar());
   }
   if (error) fallar('No se pudieron guardar los avisos del correo', error);
@@ -2074,6 +2157,8 @@ function rowToCard(row: Record<string, unknown>): Card {
     due_day: row.due_day != null ? Number(row.due_day) : null,
     opening_balance: Number(row.opening_balance ?? 0),
     opening_date: (row.opening_date as string) ?? null,
+    opening_time: aHora(row.opening_time),
+    account_id: (row.account_id as string) ?? null,
     alerts: row.alerts === undefined ? true : Boolean(row.alerts),
     // Sin la 0027 corrida la columna no existe: ningún pago está marcado.
     paid_due_date: (row.paid_due_date as string) ?? null,
@@ -2177,13 +2262,23 @@ export async function getCardsWithUsage(
     usos.set(id, (usos.get(id) ?? 0) + 1);
   }
 
-  const saldos = hoy ? await getCardBalances(db, cards, hoy) : new Map<string, CardBalance>();
+  const conPlata = cards.filter(c => tieneSaldoPropio(c) && !llevaSaldo(c));
+  const [saldos, plata] = hoy
+    ? await Promise.all([
+      getCardBalances(db, cards, hoy),
+      getSaldosDeCuentas(db, conPlata.map(c => ({ card_id: c.id, fecha: null, hora: null }))),
+    ])
+    : [new Map<string, CardBalance>(), null];
+  const saldoDe = new Map(conPlata.map((c, i) => [c.id, plata?.[i] ?? null]));
 
   return cards.map(c => ({
     ...c,
     usos: usos.get(c.id) ?? 0,
+    // Lo que se paga con la débito sale de su cuenta, pero se muestra en la
+    // débito: sumarlo también acá lo contaría dos veces en la misma pantalla.
     gastoDelMes: gasto.get(c.id) ?? 0,
     balance: saldos.get(c.id) ?? null,
+    saldo: saldoDe.get(c.id) ?? null,
   }));
 }
 
@@ -2220,13 +2315,15 @@ export async function getCardDetail(
   if (!card) return null;
 
   const desdeSerie = mesCorrido(startDate, -(MESES_DE_SERIE - 1));
+  // Una cuenta de banco incluye lo que se pagó con sus débitos: es su plata.
+  const ids = await mediosDeCuenta(db, card);
 
   const [filasRes, historicoRes, usosRes] = await Promise.all([
     db.supabase
       .from('transactions')
       .select('date, amount, category')
       .eq('user_id', db.userId)
-      .eq('card_id', id)
+      .in('card_id', ids)
       .eq('type', 'expense')
       .gte('date', desdeSerie)
       .lte('date', endDate),
@@ -2276,26 +2373,41 @@ export async function getCardDetail(
   }
 
   const historico = ((historicoRes.data ?? []) as Record<string, unknown>[])
-    .find(r => r.card_id === id);
+    .filter(r => ids.includes(r.card_id as string))
+    .reduce((suma, r) => suma + Number(r.spent ?? 0), 0);
+  const conPlata = tieneSaldoPropio(card) && !llevaSaldo(card);
 
   return {
     card,
     spent,
     count,
     average: count > 0 ? spent / count : 0,
-    spentAllTime: Number(historico?.spent ?? 0),
+    spentAllTime: historico,
     countAllTime: usosRes.count ?? 0,
     byCategory: [...categorias.values()].sort((a, b) => b.total - a.total),
     monthly: [...meses.values()],
     balance: hoy ? (await getCardBalances(db, [card], hoy)).get(card.id) ?? null : null,
+    saldo: hoy && conPlata
+      ? (await getSaldosDeCuentas(db, [{ card_id: card.id, fecha: null, hora: null }]))?.[0] ?? null : null,
     payments: llevaSaldo(card) ? await getCardPayments(db, card.id) : [],
+    traspasos: tieneSaldoPropio(card)
+      ? await getTraspasos(db, { cuentas: ids, desde: startDate, hasta: endDate }) : [],
   };
+}
+
+/** La cuenta y las de débito que salen de ella. En cualquier otro medio, él solo. */
+export async function mediosDeCuenta(db: Db, card: Card): Promise<string[]> {
+  if (!tieneSaldoPropio(card) || llevaSaldo(card)) return [card.id];
+  return mediosDeLaCuenta(card.id, await getCards(db, true));
 }
 
 export async function createCard(
   db: Db,
   datos: NuevaCard,
 ): Promise<{ ok: true; card: Card } | { ok: false; error: string }> {
+  const errorDeCuenta = await revisarCuentaDeDebito(db, datos.kind, datos.account_id);
+  if (errorDeCuenta) return { ok: false, error: errorDeCuenta };
+
   const fila: Record<string, unknown> = {
     user_id: db.userId,
     name: datos.name,
@@ -2310,6 +2422,9 @@ export async function createCard(
     opening_date: datos.opening_date ?? null,
     alerts: datos.alerts ?? true,
   };
+  // Solo si vienen: así dar de alta una tarjeta no depende de la migración 0030.
+  if (datos.opening_time) fila.opening_time = datos.opening_time;
+  if (datos.account_id) fila.account_id = datos.account_id;
 
   let { data, error } = await db.supabase.from('cards').insert(fila).select().single();
 
@@ -2326,6 +2441,24 @@ export async function createCard(
   }
   if (error) fallar('No se pudo crear la tarjeta', error);
   return { ok: true, card: rowToCard(data) };
+}
+
+/**
+ * ¿Esa cuenta puede ser de la que gasta una tarjeta de débito? Devuelve qué está
+ * mal, o null. Tiene que ser propia y de banco: unida a otra débito o a una de
+ * crédito, la plata bajaría de un lugar que no la tiene.
+ */
+async function revisarCuentaDeDebito(
+  db: Db, kind: Card['kind'], accountId: string | null | undefined, cardId?: string,
+): Promise<string | null> {
+  if (!accountId) return null;
+  if (kind !== 'debit') return 'Solo una tarjeta de débito sale de una cuenta.';
+  if (accountId === cardId) return 'Una tarjeta no puede salir de sí misma.';
+  const cuenta = await getCardById(db, accountId);
+  if (!cuenta || (cuenta.kind !== 'checking' && cuenta.kind !== 'savings')) {
+    return 'Elegí una cuenta de banco de la Billetera.';
+  }
+  return null;
 }
 
 /** Lo que agrega la migración del saldo. Se cae sin ellas si no está corrida. */
@@ -2354,6 +2487,17 @@ export async function updateCard(
                        'opening_balance', 'opening_date', 'alerts'] as const) {
     if (cambios[clave] !== undefined) campos[clave] = cambios[clave];
   }
+  // Los del cuadre (0030), solo si cambian: el formulario los manda siempre, y
+  // sin la migración renombrar una tarjeta no puede fallar por una hora vacía.
+  for (const clave of ['opening_time', 'account_id'] as const) {
+    if (cambios[clave] !== undefined && cambios[clave] !== (anterior[clave] ?? null)) campos[clave] = cambios[clave];
+  }
+  const tipo = cambios.kind ?? anterior.kind;
+  // Dejó de ser de débito: ya no gasta de ninguna cuenta.
+  if (tipo !== 'debit' && anterior.account_id) campos.account_id = null;
+  const errorDeCuenta = await revisarCuentaDeDebito(db, tipo, campos.account_id as string | null | undefined, id);
+  if (errorDeCuenta) return { ok: false, error: errorDeCuenta };
+  if (Object.keys(campos).length === 0) return { ok: true, card: anterior };
 
   let { data, error } = await db.supabase
     .from('cards').update(campos).eq('user_id', db.userId).eq('id', id).select().maybeSingle();
@@ -2461,6 +2605,23 @@ export async function deleteCard(db: Db, id: string): Promise<{ ok: boolean; err
     };
   }
 
+  // Ni con traspasos: borrar una punta borra el traspaso entero, y la otra
+  // cuenta cambiaría de saldo sin que nadie la haya tocado.
+  const { count: traspasos, error: errTraspasos } = await db.supabase
+    .from('traspasos')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', db.userId)
+    .or(`from_card_id.eq.${id},to_card_id.eq.${id}`);
+  if (errTraspasos && !faltaLaTabla(errTraspasos, 'traspasos')) {
+    fallar('No se pudo verificar los traspasos de la cuenta', errTraspasos);
+  }
+  if ((traspasos ?? 0) > 0) {
+    return {
+      ok: false,
+      error: `Tiene ${traspasos} traspaso${traspasos === 1 ? '' : 's'}. Archivala para sacarla de la lista sin perder el historial.`,
+    };
+  }
+
   const { error } = await db.supabase
     .from('cards').delete().eq('user_id', db.userId).eq('id', id);
   if (error) fallar('No se pudo eliminar la tarjeta', error);
@@ -2485,6 +2646,7 @@ function rowToCardPayment(row: Record<string, unknown>): CardPayment {
     amount: Number(row.amount),
     date: row.date as string,
     source_card_id: (row.source_card_id as string) ?? null,
+    hora: aHora(row.hora),
     notes: (row.notes as string) ?? '',
     created_at: row.created_at as string,
   };
@@ -2586,6 +2748,377 @@ export async function buscarCardPorTexto(db: Db, texto: string | null | undefine
   if (candidatas.length === 0) return null;
 
   return candidatas.sort((a, b) => a.name.length - b.name.length)[0];
+}
+
+// ─── El cuadre ────────────────────────────────────────────────────────────────
+//
+// El saldo de cada cuenta sale de un lugar solo —la función `saldos_de_cuentas`
+// de la 0030— y de ahí lo leen la Billetera, el detalle y el cuadre. Las pistas
+// de por qué no da se arman en `lib/cuadre.ts`.
+
+/**
+ * Cuánto tenía que haber en cada cuenta en cada momento. Null en la lista = a
+ * esa cuenta le falta el saldo inicial. Null entero = falta la migración.
+ */
+export async function getSaldosDeCuentas(
+  db: Db, pedidos: { card_id: string; fecha: string | null; hora: string | null }[],
+): Promise<(number | null)[] | null> {
+  if (pedidos.length === 0) return [];
+  const { data, error } = await db.supabase.rpc('saldos_de_cuentas', {
+    p_user: db.userId,
+    p_cards: pedidos.map(p => p.card_id),
+    p_fechas: pedidos.map(p => p.fecha),
+    p_horas: pedidos.map(p => p.hora),
+  });
+  if (error) {
+    if (faltaLaFuncion(error, 'saldos_de_cuentas')) return null;
+    fallar('No se pudo calcular el saldo de las cuentas', error);
+  }
+  const saldos: (number | null)[] = pedidos.map(() => null);
+  for (const r of (data ?? []) as Record<string, unknown>[]) {
+    saldos[Number(r.n) - 1] = r.saldo === null ? null : Number(r.saldo);
+  }
+  return saldos;
+}
+
+function rowToTraspaso(row: Record<string, unknown>): Traspaso {
+  return {
+    clase: 'traspaso',
+    id: row.id as string,
+    from_card_id: row.from_card_id as string,
+    to_card_id: row.to_card_id as string,
+    amount: Number(row.amount),
+    date: row.date as string,
+    hora: aHora(row.hora),
+    notes: (row.notes as string) ?? '',
+    created_at: row.created_at as string,
+  };
+}
+
+/**
+ * Los traspasos y los pagos de tarjeta, juntos y del más nuevo al más viejo:
+ * son la misma cosa guardada en dos tablas según a dónde va.
+ */
+export async function getTraspasos(
+  db: Db, f: { cuentas?: string[]; desde?: string; hasta?: string; limite?: number } = {},
+): Promise<Traspaso[]> {
+  if (f.cuentas?.length === 0) return [];
+  const lista = f.cuentas?.join(',');
+
+  let t = db.supabase.from('traspasos').select('*').eq('user_id', db.userId);
+  let p = db.supabase.from('card_payments').select('*').eq('user_id', db.userId);
+  if (lista) {
+    t = t.or(`from_card_id.in.(${lista}),to_card_id.in.(${lista})`);
+    p = p.or(`card_id.in.(${lista}),source_card_id.in.(${lista})`);
+  }
+  if (f.desde) { t = t.gte('date', f.desde); p = p.gte('date', f.desde); }
+  if (f.hasta) { t = t.lte('date', f.hasta); p = p.lte('date', f.hasta); }
+  const tope = f.limite ?? 500;
+  const ultimos = { ascending: false } as const;
+  const [deCuentas, pagos] = await Promise.all([
+    t.order('date', ultimos).order('created_at', ultimos).limit(tope),
+    p.order('date', ultimos).order('created_at', ultimos).limit(tope),
+  ]);
+  if (deCuentas.error && !faltaLaTabla(deCuentas.error, 'traspasos')) {
+    fallar('No se pudieron leer los traspasos', deCuentas.error);
+  }
+  if (pagos.error && !faltaLaTabla(pagos.error, 'card_payments')) {
+    fallar('No se pudieron leer los pagos de las tarjetas', pagos.error);
+  }
+  return [
+    ...((deCuentas.data ?? []) as Record<string, unknown>[]).map(rowToTraspaso),
+    ...((pagos.data ?? []) as Record<string, unknown>[]).map(rowToCardPayment).map(pagoATraspaso),
+  ].sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at)).slice(0, tope);
+}
+
+/** Uno solo, para abrirlo desde el cuadre. */
+export async function getTraspaso(db: Db, clase: Traspaso['clase'], id: string): Promise<Traspaso | null> {
+  const { data, error } = await db.supabase
+    .from(clase === 'pago' ? 'card_payments' : 'traspasos').select('*')
+    .eq('user_id', db.userId).eq('id', id).maybeSingle();
+  if (error) fallar('No se pudo leer el traspaso', error);
+  if (!data) return null;
+  return clase === 'pago' ? pagoATraspaso(rowToCardPayment(data)) : rowToTraspaso(data);
+}
+
+const pagoATraspaso = (c: CardPayment): Traspaso => ({
+  clase: 'pago', id: c.id, from_card_id: c.source_card_id, to_card_id: c.card_id, amount: c.amount,
+  date: c.date, hora: c.hora ?? null, notes: c.notes, created_at: c.created_at,
+});
+
+export type ResultadoDeTraspaso =
+  | { ok: true; clase: Traspaso['clase']; id: string }
+  | { ok: false; error: string; codigo?: keyof typeof TRASPASO_ERRORES };
+
+/**
+ * Anota o corrige un traspaso. Todo pasa adentro de la función SQL, en un solo
+ * paso: si reemplaza a un gasto o confirma un aviso del correo, o pasa entero o
+ * no pasa nada.
+ */
+export async function anotarTraspaso(db: Db, p: PedidoDeTraspaso): Promise<ResultadoDeTraspaso> {
+  const { data, error } = await db.supabase.rpc('anotar_traspaso', {
+    p_user: db.userId,
+    p: {
+      from_card_id: p.from_card_id, to_card_id: p.to_card_id, amount: p.amount, date: p.date,
+      hora: p.hora, notes: p.notes, source: p.source,
+      transaction_id: p.transaction_id ?? null,
+      clase: p.previo?.clase ?? null, id: p.previo?.id ?? null,
+      email_id: p.email_id ?? null,
+    },
+  });
+  if (error) {
+    if (faltaLaFuncion(error, 'anotar_traspaso')) {
+      return { ok: false, error: 'Falta actualizar la base de datos (migración 0030) para anotar traspasos.' };
+    }
+    const codigo = (error.message ?? '').trim();
+    if (Object.prototype.hasOwnProperty.call(TRASPASO_ERRORES, codigo)) {
+      return { ok: false, error: TRASPASO_ERRORES[codigo as keyof typeof TRASPASO_ERRORES], codigo: codigo as keyof typeof TRASPASO_ERRORES };
+    }
+    fallar('No se pudo anotar el traspaso', error);
+  }
+  const hecho = data as { clase: Traspaso['clase']; id: string };
+  if (p.email_id) await anotarCargoDelAviso(db, p.email_id, null);
+  return { ok: true, ...hecho };
+}
+
+/** Borra un traspaso. Las dos cuentas vuelven a como estaban: nunca hubo gasto ni ingreso. */
+export async function borrarTraspaso(db: Db, clase: Traspaso['clase'], id: string): Promise<boolean> {
+  if (clase === 'pago') return borrarPagoTarjeta(db, id);
+  const { data, error } = await db.supabase
+    .from('traspasos').delete().eq('user_id', db.userId).eq('id', id).select('id');
+  if (error) fallar('No se pudo eliminar el traspaso', error);
+  return (data ?? []).length > 0;
+}
+
+/** Las cuentas de la persona que están en el pedido, o el error. */
+async function cuentasDelPedido(
+  db: Db, p: PedidoDeSaldos,
+): Promise<{ ok: true; cards: Map<string, Card> } | { ok: false; error: string }> {
+  const cards = new Map((await getCards(db, true)).map(c => [c.id, c]));
+  for (const s of p.saldos) {
+    const c = cards.get(s.card_id);
+    if (!c) return { ok: false, error: 'Esa cuenta no existe.' };
+    if (!tieneSaldoPropio(c)) {
+      return { ok: false, error: `${c.name} no tiene saldo propio: gasta la plata de su cuenta de banco.` };
+    }
+  }
+  return { ok: true, cards };
+}
+
+/**
+ * Con cuánto empieza cada cuenta. Desde ese momento cuenta todo lo que entre y
+ * salga; lo de antes ya está adentro de ese número.
+ *
+ * No toca ningún movimiento. Cambiarlo después recalcula los cuadres viejos.
+ */
+export async function guardarSaldosIniciales(
+  db: Db, p: PedidoDeSaldos,
+): Promise<{ ok: true; guardados: number } | { ok: false; error: string }> {
+  const cuentas = await cuentasDelPedido(db, p);
+  if (!cuentas.ok) return cuentas;
+  // Antes de escribir la primera: que una mal puesta no deje las otras a medias.
+  const negativa = p.saldos.find(s => s.saldo < 0);
+  if (negativa) {
+    return { ok: false, error: `El saldo inicial de ${cuentas.cards.get(negativa.card_id)?.name} no puede ser negativo.` };
+  }
+  for (const s of p.saldos) {
+    const { data, error } = await db.supabase
+      .from('cards')
+      .update({ opening_balance: s.saldo, opening_date: p.fecha, opening_time: p.hora })
+      .eq('user_id', db.userId).eq('id', s.card_id).select('id');
+    if (faltaLaColumna(error, 'opening_time')) {
+      return { ok: false, error: 'Falta actualizar la base de datos (migración 0030) para el cuadre.' };
+    }
+    if (error) fallar('No se pudo guardar el saldo inicial', error);
+    if ((data ?? []).length === 0) return { ok: false, error: 'Esa cuenta no existe.' };
+  }
+  return { ok: true, guardados: p.saldos.length };
+}
+
+/**
+ * Guarda lo que dijo el banco. Mandar otra vez el mismo día corrige lo de ese
+ * día: uno se equivoca escribiendo, y dos saldos de un mismo día no dicen nada.
+ */
+export async function guardarSaldosReales(
+  db: Db, p: PedidoDeSaldos,
+): Promise<{ ok: true; guardados: number } | { ok: false; error: string }> {
+  const cuentas = await cuentasDelPedido(db, p);
+  if (!cuentas.ok) return cuentas;
+  const antes = p.saldos.find(s => {
+    const inicio = cuentas.cards.get(s.card_id)?.opening_date;
+    return !inicio || p.fecha < inicio;
+  });
+  if (antes) {
+    const c = cuentas.cards.get(antes.card_id);
+    return {
+      ok: false,
+      error: c?.opening_date
+        ? `${c.name} empieza a contar después de esa fecha.`
+        : `A ${c?.name} le falta el saldo inicial.`,
+    };
+  }
+
+  const app = await getSaldosDeCuentas(db, p.saldos.map(s => ({ card_id: s.card_id, fecha: p.fecha, hora: p.hora })));
+  if (app === null) return { ok: false, error: 'Falta actualizar la base de datos (migración 0030) para el cuadre.' };
+  const { error } = await db.supabase.from('saldos_reales').upsert(
+    p.saldos.map((s, i) => ({
+      user_id: db.userId, card_id: s.card_id, fecha: p.fecha, hora: p.hora,
+      saldo: s.saldo, saldo_app: app[i], nota: p.nota,
+    })),
+    { onConflict: 'card_id,fecha' },
+  );
+  if (error) fallar('No se pudo guardar el cuadre', error);
+  return { ok: true, guardados: p.saldos.length };
+}
+
+/** Borra el cuadre de un día: lo que dijo el banco, no los movimientos. */
+export async function borrarCuadre(db: Db, fecha: string): Promise<boolean> {
+  const { data, error } = await db.supabase
+    .from('saldos_reales').delete().eq('user_id', db.userId).eq('fecha', fecha).select('id');
+  if (error) fallar('No se pudo borrar el cuadre', error);
+  return (data ?? []).length > 0;
+}
+
+const COLUMNAS_DE_MOVIMIENTO =
+  'account_id, card_id, clase, ref_id, fecha, hora, hora_cierta, entra, monto, descripcion, categoria, ledger_id';
+
+function filaAMovimientoDeCuenta(f: Record<string, unknown>): MovimientoDeCuenta {
+  return {
+    account_id: (f.account_id as string) ?? null,
+    card_id: (f.card_id as string) ?? null,
+    clase: f.clase as MovimientoDeCuenta['clase'],
+    ref_id: f.ref_id as string,
+    fecha: f.fecha as string,
+    hora: aHora(f.hora),
+    hora_cierta: f.hora_cierta === true,
+    entra: f.entra === true,
+    centavos: centavosDeMonto(f.monto),
+    descripcion: (f.descripcion as string) ?? '',
+    categoria: (f.categoria as string) ?? null,
+    ledger_id: (f.ledger_id as string) ?? null,
+  };
+}
+
+/**
+ * Lo que movió cada cuenta desde un día. Con `sueltos`, al revés: solo lo que no
+ * dice de qué cuenta es. Son los que no tienen medio de pago, y los de un medio
+ * que no lo aclara (`sueltos` trae sus ids).
+ */
+async function getMovimientosDeCuentas(db: Db, desde: string, sueltos?: string[]): Promise<MovimientoDeCuenta[]> {
+  const { filas, error } = await todasLasPaginas((a, b) => {
+    let q = db.supabase
+      .from('movimientos_de_cuentas').select(COLUMNAS_DE_MOVIMIENTO)
+      .eq('user_id', db.userId).gte('fecha', desde);
+    if (sueltos) {
+      q = sueltos.length > 0 ? q.or(`account_id.is.null,card_id.in.(${sueltos.join(',')})`) : q.is('account_id', null);
+    }
+    return q.order('fecha', { ascending: false }).order('ref_id').order('entra').range(a, b);
+  });
+  if (error) fallar('No se pudieron leer los movimientos de las cuentas', error);
+  return filas.map(filaAMovimientoDeCuenta);
+}
+
+/** Cuántos cuadres se muestran en el historial: más de un año de quincenas. */
+const CUADRES_A_LA_VISTA = 30;
+
+/** Todo lo de la pantalla Cuadre. */
+export async function getCuadre(db: Db): Promise<Cuadre> {
+  const todas = await getCards(db, true);
+  const cuentas = todas.filter(c => !c.archived && tieneSaldoPropio(c));
+
+  const { data, error } = await db.supabase
+    .from('saldos_reales').select('card_id, fecha, hora, saldo, saldo_app, nota')
+    .eq('user_id', db.userId)
+    .order('fecha', { ascending: false })
+    .limit(CUADRES_A_LA_VISTA * Math.max(cuentas.length, 1));
+  if (error) {
+    if (faltaLaTabla(error, 'saldos_reales')) {
+      return { faltaMigracion: true, cuentas: [], debitosSinCuenta: [], sinCuenta: [], traspasos: [], historial: [] };
+    }
+    fallar('No se pudieron leer los cuadres', error);
+  }
+  const filas = (data ?? []) as Record<string, unknown>[];
+
+  // Los saldos de ahora y los de cada cuadre, en un solo viaje.
+  const saldos = await getSaldosDeCuentas(db, [
+    ...cuentas.map(c => ({ card_id: c.id, fecha: null, hora: null })),
+    ...filas.map(f => ({ card_id: f.card_id as string, fecha: f.fecha as string, hora: aHora(f.hora) })),
+  ]);
+  const guardados: SaldoGuardado[] = filas.map((f, i) => ({
+    card_id: f.card_id as string, fecha: f.fecha as string, hora: aHora(f.hora),
+    saldo: Number(f.saldo), saldo_app: f.saldo_app === null ? null : Number(f.saldo_app),
+    nota: (f.nota as string) ?? '', app: saldos?.[cuentas.length + i] ?? null,
+  }));
+
+  const inicioDe = (c: Card): Momento | null =>
+    c.opening_date ? { fecha: c.opening_date, hora: c.opening_time ?? null } : null;
+  const deCada = cuentas.map((c, i) => {
+    const inicio = inicioDe(c);
+    const suyos = guardados.filter(g => g.card_id === c.id).map(aRevisado);
+    return { c, inicio, saldo: saldos?.[i] ?? null, ultimo: suyos[0] ?? null, desde: desdeCuando(inicio, suyos) };
+  });
+  const primero = deCada.map(x => x.inicio).filter((m): m is Momento => m !== null).sort(antesPrimero)[0] ?? null;
+  // Lo de las cuentas que dan bien no hace falta bajarlo: no hay nada que explicar.
+  const buscarDesde = deCada.filter(x => x.ultimo?.diferencia && x.desde)
+    .map(x => x.desde as Momento).sort(antesPrimero)[0] ?? null;
+
+  // Una débito sin unir, o "Transferencia", mueven plata que no se sabe de dónde
+  // es: para el cuadre es lo mismo que no haber dicho nada.
+  const queNoDicen = todas.filter(c => cuentaQueMueve(c) === null).map(c => c.id);
+  const [deCuentas, sueltos, avisos, traspasos] = await Promise.all([
+    buscarDesde ? getMovimientosDeCuentas(db, buscarDesde.fecha) : Promise.resolve([]),
+    primero ? getMovimientosDeCuentas(db, primero.fecha, queNoDicen) : Promise.resolve([]),
+    buscarDesde ? getAvisosDelCuadre(db, buscarDesde.fecha) : Promise.resolve([]),
+    getTraspasos(db, { limite: 30 }),
+  ]);
+  const sinCuenta = sueltos.map((m): MovimientoDeCuenta => ({ ...m, account_id: null }))
+    .filter(m => primero !== null && esDelCuadre(m, primero));
+  const yaSuelto = new Set(sueltos.map(m => m.ref_id));
+  const movimientos = [...deCuentas.filter(m => !yaSuelto.has(m.ref_id)), ...sinCuenta];
+
+  return {
+    faltaMigracion: saldos === null,
+    cuentas: deCada.map(({ c, inicio, saldo, ultimo, desde }) => {
+      const medios = new Set(mediosDeLaCuenta(c.id, todas));
+      const digitos = new Set(todas.filter(x => medios.has(x.id) && x.last4).map(x => x.last4));
+      return {
+        id: c.id, name: c.name, kind: c.kind, last4: c.last4, color: c.color,
+        inicio: inicio ? { ...inicio, saldo: centavosDeMonto(c.opening_balance) } : null,
+        saldo: saldo === null ? null : centavosDeMonto(saldo),
+        ultimo, estado: estadoDe(inicio, ultimo), desde,
+        pistas: desde && ultimo?.diferencia
+          ? explicar({
+            cuenta: { id: c.id, kind: c.kind, inicio }, desde, hasta: ultimo, diferencia: ultimo.diferencia,
+            movimientos, avisos: avisos.filter(a => a.ultimos4 !== null && digitos.has(a.ultimos4)),
+          })
+          : [],
+        debitos: todas.filter(x => x.id !== c.id && medios.has(x.id)).map(x => x.name),
+      };
+    }),
+    debitosSinCuenta: todas
+      .filter(c => !c.archived && c.kind === 'debit' && !c.account_id)
+      .map(c => ({ id: c.id, name: c.name, last4: c.last4 })),
+    sinCuenta,
+    traspasos,
+    historial: historialDe(guardados, todas).slice(0, CUADRES_A_LA_VISTA),
+  };
+}
+
+const antesPrimero = (a: Momento, b: Momento): number =>
+  a.fecha.localeCompare(b.fecha) || (a.hora ?? '').localeCompare(b.hora ?? '');
+
+/** Los avisos del banco desde un día, también los descartados: lo que no se anotó es lo que se busca. */
+async function getAvisosDelCuadre(db: Db, desde: string): Promise<AvisoDelCuadre[]> {
+  const { filas, error } = await todasLasPaginas((a, b) => db.supabase
+    .from('email_movimientos').select('*')
+    .eq('user_id', db.userId).gte('fecha', desde)
+    .order('fecha', { ascending: false }).order('id')
+    .range(a, b));
+  if (error) {
+    if (faltaLaTabla(error, 'email_movimientos')) return [];
+    fallar('No se pudieron leer los avisos del correo', error);
+  }
+  return filas.map(filaACorreo);
 }
 
 // ─── Estados de cuenta del banco ──────────────────────────────────────────────

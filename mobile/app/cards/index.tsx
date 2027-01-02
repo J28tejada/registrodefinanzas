@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Link } from 'expo-router';
 import {
-  AlertCircle, ChevronLeft, ChevronRight, CreditCard, FileUp, Plus,
+  AlertCircle, ChevronLeft, ChevronRight, CreditCard, FileUp, Plus, Scale,
 } from 'lucide-react-native';
 import Texto from '../../componentes/Texto';
 import Pantalla from '../../componentes/Pantalla';
@@ -21,6 +21,7 @@ import { ENTRADAS } from '@compartido/extractos/textos-plan';
 import { CARD_GROUPS, CARD_KIND_LABEL, CardWithUsage, LEDGER_COLOR_MAP, llevaSaldo } from '@compartido/types';
 import { useColores } from '../../lib/colores';
 import { controlDeCarga } from '@compartido/carga';
+import { CUADRE } from '@compartido/cuadre-textos';
 
 /** El gemelo de app/cards/page.tsx. */
 export default function Billetera() {
@@ -94,6 +95,14 @@ export default function Billetera() {
               lo que se viene a hacer acá. Solo el ícono, igual que "Nueva", y
               el nombre entero para quien no lo ve. 11px y no 12: con el borde
               mide lo mismo que "Nueva", que no lo tiene. */}
+          <Link href="/cuadre" asChild>
+            <Pressable
+              accessibilityLabel={CUADRE.titulo}
+              className="px-[11px] py-2 bg-panel border border-t-borde-luz border-linea-fuerte active:bg-presionado rounded-lg flex-row items-center gap-1.5"
+            >
+              <Scale size={16} color={paleta.tinta} />
+            </Pressable>
+          </Link>
           <Link href="/cards/importar" asChild>
             <Pressable
               accessibilityLabel={ENTRADAS.botonCompleto}
@@ -242,9 +251,13 @@ function Fila({ card, total, fmt, hoy }: {
               {card.archived ? ' · archivada' : ''}
             </Texto>
           </View>
+          {/* En una cuenta con saldo, lo que hay: es la pregunta. Lo gastado en el
+              mes baja a la línea chica. */}
           <View className="items-end">
-            <Texto className="text-sm font-semibold text-tinta">{fmt.money(card.gastoDelMes)}</Texto>
-            <Texto className="text-2xs text-tinta-2">{card.usos} mov.</Texto>
+            <Texto className="text-sm font-semibold text-tinta">{fmt.money(card.saldo ?? card.gastoDelMes)}</Texto>
+            <Texto className="text-2xs text-tinta-2">
+              {card.saldo !== null ? `${fmt.money(card.gastoDelMes)} gastado` : `${card.usos} mov.`}
+            </Texto>
           </View>
           <ChevronRight size={16} color={paleta.tinta3} />
         </View>

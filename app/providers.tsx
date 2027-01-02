@@ -15,7 +15,7 @@ function GlobalAddModal() {
     <AddTransactionModal
       isOpen={globalAddOpen}
       onClose={() => setGlobalAddOpen(false)}
-      onSave={tx => { notifyTransactionSaved(); refreshLedgers(); if (tx) avisarNuevoGuardado(tx); }}
+      onSave={tx => { notifyTransactionSaved(); refreshLedgers(); avisarNuevoGuardado(tx ?? null); }}
       editingTransaction={null}
       tipoInicial={tipoNuevo}
       borradorInicial={borradorNuevo}

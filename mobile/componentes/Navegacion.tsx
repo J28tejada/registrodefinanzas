@@ -6,7 +6,7 @@ import { Link, usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Bot, ChevronDown, HandCoins, LayoutDashboard, LayoutGrid, LogOut, Mail, Menu,
-  PieChart, Plus, Receipt, Settings, ShoppingCart, Target, Wallet, WalletCards, X,
+  PieChart, Plus, Receipt, Scale, Settings, ShoppingCart, Target, Wallet, WalletCards, X,
 } from 'lucide-react-native';
 import Texto from './Texto';
 import { useCuenta } from './ContextoDeCuenta';
@@ -26,6 +26,7 @@ const navItems = [
   { href: '/budgets', icon: Target, label: 'Presupuestos' },
   { href: '/debts', icon: HandCoins, label: 'Deudas' },
   { href: '/cards', icon: WalletCards, label: 'Billetera' },
+  { href: '/cuadre', icon: Scale, label: 'Cuadre' },
   { href: '/chat', icon: Bot, label: 'Asistente' },
   { href: '/email', icon: Mail, label: 'Correo' },
   { href: '/settings', icon: Settings, label: 'Configuración' },

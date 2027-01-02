@@ -8,9 +8,11 @@
  */
 import { crear } from './aserciones';
 import { aTexto, aplanar, esSalida, horaDelCorreo, horaEn, leerCorreo, leerMonto, type CorreoCrudo } from '@/lib/correos/leer';
-import { borradorDelCorreo, posibleRepetido, seAnotaSolo, type CorreoGuardado } from '@/lib/correos/sugerir';
+import {
+  borradorDelCorreo, posibleRepetido, seAnotaSolo, traspasoDelCorreo, traspasoYaAnotado, type CorreoGuardado,
+} from '@/lib/correos/sugerir';
 import { leerCambioDeCorreo } from '@/lib/correos-campos';
-import type { Card, Category } from '@/lib/types';
+import type { Card, Category, Traspaso } from '@/lib/types';
 
 const t = crear('correos');
 
@@ -131,7 +133,32 @@ t.igual('otro remitente no se lee con reglas', leerCorreo({
     t.igual('transferencia: la nota es la descripción', r.movimiento.descripcion, 'almuerzo del viernes');
     t.igual('transferencia: a quién, corto', r.movimiento.comercio, 'Carlos R.');
     t.igual('transferencia: cuenta propia y clave del destino', [r.movimiento.ultimos4, r.movimiento.matchKey], ['1111', 'a:2222']);
+    t.igual('transferencia: el impuesto que cobró el banco', r.movimiento.cargos, 113);
+    t.cierto('transferencia a otra persona: no es entre sus cuentas', !r.movimiento.propia);
   }
+}
+
+{
+  // Entre cuentas de la misma persona, a otro banco. El impuesto cambia según
+  // cómo llegue: con monto, en cero, o con el molde del banco sin llenar.
+  const propia = (impuestos: string, destino = 'SRA ANA PÉREZ GOMEZ') => leerCorreo({
+    de: 'notificaciones@banreservas.com', asunto: 'Comprobante de transferencia', recibido: '2026-03-14T15:02:12Z',
+    texto: `| Monto: | DOP 5,000.00 | | Transacción: | Transferencia a otros bancos | | Origen: | ANA PEREZ GOMEZ, CuentaAhorro DOP ** - 1111 |
+| Destino: | ${destino}, CuentaCorriente DOP ** - 9876 | | Fecha de transacción: | 14 de Marzo de 2026 - 11:02 AM | | Impuestos: | ${impuestos} | | Número de transacción: | 900000000009 |`,
+  });
+  const r = propia('DOP 10.00');
+  t.cierto('transferencia entre cuentas propias se lee', r.ok);
+  if (r.ok) {
+    t.igual('entre cuentas propias: se nota por los dos nombres, aun con título y tilde',
+      [r.movimiento.propia, r.movimiento.descripcion, r.movimiento.matchKey, r.movimiento.cargos],
+      [true, 'Transferencia entre tus cuentas', 'a:9876', 1000]);
+  }
+  const cero = propia('DOP 0.00');
+  t.igual('impuesto en cero es cero', cero.ok && cero.movimiento.cargos, 0);
+  const vacio = propia('#tax#');
+  t.igual('el molde sin llenar no es cero: no se sabe', vacio.ok && vacio.movimiento.cargos, null);
+  const unNombre = propia('DOP 0.00', 'ANA');
+  t.cierto('con un nombre suelto no alcanza para decir que es la misma persona', unNombre.ok && !unNombre.movimiento.propia);
 }
 
 {
@@ -280,7 +307,7 @@ const aviso: CorreoGuardado = {
   id: '00000000-0000-4000-8000-000000000001', gmail_id: 'g1', banco: 'popular', tipo: 'consumo',
   centavos: 125005, moneda: 'DOP', fecha: '2026-03-14', hora: '22:00', comercio: 'Shell Centro', descripcion: 'Shell Centro',
   matchKey: 'shell centro', ultimos4: '4321', propia: false, leido_por: 'regla', estado: 'pendiente',
-  transaction_id: null, recibido: '2026-03-15T02:00:00Z',
+  transaction_id: null, traspaso_id: null, card_payment_id: null, cargos: null, recibido: '2026-03-15T02:00:00Z',
 };
 const cat = (id: string, name: string, parent_id: string | null = null): Category => ({
   id, ledger_id: 'l', name, type: 'expense', icon: null, color: null, parent_id, created_at: '2026-01-01',
@@ -295,7 +322,52 @@ const tarjeta = { id: 'card-1', last4: '4321', archived: false } as Card;
   t.igual('borrador: la hora del aviso viaja con lo que se guarda', borrador.hora, '22:00');
   t.cierto('borrador: alguna categoría', !!borrador.category);
   const ingreso = borradorDelCorreo({ ...aviso, tipo: 'deposito', centavos: 5 }, categorias, [], [tarjeta]);
-  t.igual('un ingreso no lleva tarjeta, y 5 centavos son 0.05', [ingreso.tipo, ingreso.borrador.card_id, ingreso.borrador.amount], ['income', '', '0.05']);
+  t.igual('un ingreso dice a qué cuenta entró, y 5 centavos son 0.05', [ingreso.tipo, ingreso.borrador.card_id, ingreso.borrador.amount], ['income', 'card-1', '0.05']);
+}
+
+// ── La plata entre cuentas propias ──────────────────────────────────────────
+
+{
+  const card = (id: string, kind: Card['kind'], last4: string, extra: Partial<Card> = {}) =>
+    ({ id, name: id, kind, last4, archived: false, opening_date: null, account_id: null, ...extra }) as Card;
+  const ahorro = card('ahorro', 'savings', '1111');
+  const corriente = card('corriente', 'checking', '9876');
+  const debito = card('debito', 'debit', '4321', { account_id: 'corriente' });
+  const efectivo = card('efectivo', 'cash', '', { opening_date: '2026-03-01' });
+  const todas = [ahorro, corriente, debito, efectivo];
+  const retiro = { ...aviso, tipo: 'retiro' as const, matchKey: 'retiro' };
+  const enviada = { ...aviso, tipo: 'transferencia_enviada' as const, matchKey: 'a:9876', ultimos4: '1111', propia: true };
+
+  t.igual('un retiro pasa de la cuenta al efectivo', traspasoDelCorreo(retiro, todas), { from_card_id: 'debito', to_card_id: 'efectivo', seguro: true });
+  t.igual('sin saldo inicial en el efectivo, el retiro sigue siendo el gasto',
+    traspasoDelCorreo(retiro, [debito, card('efectivo', 'cash', '')]), null);
+  t.igual('con dos de efectivo no se adivina cuál', traspasoDelCorreo(retiro, [...todas, card('caja', 'cash', '', { opening_date: '2026-03-01' })]), null);
+  t.igual('un retiro de una tarjeta que no está en la Billetera espera',
+    traspasoDelCorreo({ ...retiro, ultimos4: '0000' }, todas), { from_card_id: null, to_card_id: 'efectivo', seguro: false });
+  t.igual('una transferencia a la otra cuenta propia', traspasoDelCorreo(enviada, todas), { from_card_id: 'ahorro', to_card_id: 'corriente', seguro: true });
+  t.igual('si solo coinciden los últimos 4, se propone y no se anota',
+    traspasoDelCorreo({ ...enviada, propia: false }, todas), { from_card_id: 'ahorro', to_card_id: 'corriente', seguro: false });
+  t.igual('a una cuenta ajena no es un traspaso', traspasoDelCorreo({ ...enviada, propia: false, matchKey: 'a:2222' }, todas), null);
+  t.igual('a una propia que no está en la Billetera, falta decir cuál',
+    traspasoDelCorreo({ ...enviada, matchKey: 'a:5555' }, todas), { from_card_id: 'ahorro', to_card_id: null, seguro: false });
+  t.igual('la que llega de uno mismo sabe a dónde, no de dónde',
+    traspasoDelCorreo({ ...aviso, tipo: 'transferencia_recibida', ultimos4: '9876', propia: true }, todas), { from_card_id: null, to_card_id: 'corriente', seguro: false });
+  t.igual('una compra nunca es un traspaso', traspasoDelCorreo(aviso, todas), null);
+
+  const b = borradorDelCorreo(enviada, categorias, [], todas);
+  t.igual('el formulario abre en traspaso, con las dos puntas y su aviso',
+    [b.tipo, b.borrador.from_card_id, b.borrador.to_card_id, b.borrador.email_id], ['traspaso', 'ahorro', 'corriente', aviso.id]);
+
+  const hecho: Traspaso = {
+    clase: 'traspaso', id: 't1', from_card_id: 'ahorro', to_card_id: 'corriente', amount: 1250.05,
+    date: '2026-03-13', hora: null, notes: '', created_at: '',
+  };
+  const llega = { ...aviso, tipo: 'transferencia_recibida' as const, ultimos4: '9876', propia: true };
+  t.igual('el aviso del banco que recibe es el mismo traspaso', traspasoYaAnotado(llega, todas, [hecho])?.id, 't1');
+  t.igual('a otra cuenta no', traspasoYaAnotado({ ...llega, ultimos4: '1111' }, todas, [hecho]), null);
+  t.igual('por otro monto tampoco', traspasoYaAnotado({ ...llega, centavos: 125006 }, todas, [hecho]), null);
+  t.igual('y el retiro con la débito es de su cuenta',
+    traspasoYaAnotado(retiro, todas, [{ ...hecho, from_card_id: 'corriente', to_card_id: 'efectivo' }])?.id, 't1');
 }
 
 t.igual('repetido: mismo monto, tipo y fecha cercana',

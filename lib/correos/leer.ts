@@ -47,8 +47,13 @@ export interface MovimientoDeCorreo {
   matchKey: string;
   /** Los últimos 4 de la tarjeta o cuenta propia que se usó. */
   ultimos4: string | null;
-  /** Parece plata que va de una cuenta propia a otra: se sugiere no anotarla. */
+  /** Parece plata que va de una cuenta propia a otra: es un traspaso, no un gasto ni un ingreso. */
   propia: boolean;
+  /**
+   * El impuesto y la comisión que el banco cobra aparte del monto, en centavos.
+   * Null = el aviso no lo dijo, que no es lo mismo que cero: el cuadre lo señala.
+   */
+  cargos: number | null;
 }
 
 export type LecturaDeCorreo =
@@ -76,6 +81,8 @@ const PUBLICIDAD = /publicidad|promoci|cashback|estado de cuenta|puntos|toke act
 const REMITENTE_DE_PUBLICIDAD = /^(?:popularteinforma|promociones|tc|cuentaqik|certificados|banreservascomunicaciones)@/i;
 
 export const MAX_DESCRIPCION = 120;
+
+const ENTRE_TUS_CUENTAS = 'Transferencia entre tus cuentas';
 
 // ─── Texto ───────────────────────────────────────────────────────────────────
 
@@ -231,13 +238,41 @@ function persona(texto: string | null): string {
   return nombreCorto(nombre);
 }
 
+/**
+ * ¿Los dos lados de la transferencia son la misma persona? Con una sola palabra
+ * no alcanza: 'ANA' y 'ANA' pueden ser dos.
+ */
+function mismaPersona(origen: string | null, destino: string | null): boolean {
+  const nombre = (t: string | null) => (t ?? '').split(/,| - ID\b/)[0].replace(/^(SRA?|SRTA|DON|DOÑA)\.?\s+/i, '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z ]/g, ' ').trim().split(/\s+/);
+  const a = nombre(origen);
+  const b = nombre(destino);
+  return a.length > 1 && a.join(' ') === b.join(' ');
+}
+
+/**
+ * Lo que cobró el banco por la transferencia: impuesto más comisión.
+ *
+ * `leerMonto` no sirve acá: da null con 'DOP 0.00', y "no cobró nada" es un
+ * dato. Banreservas a veces manda el molde sin llenar ('#tax#'): ahí no se sabe.
+ */
+function cargosDe(impuestos: string | null, comision: string | null): number | null {
+  const leer = (t: string | null): number | null => {
+    const m = t ? /^(?:RD\$|DOP|RD)\s?([\d,]+\.\d{2})\b/.exec(t) : null;
+    return m ? Number(m[1].replace(/[,.]/g, '')) : null;
+  };
+  const imp = leer(impuestos);
+  const com = leer(comision);
+  return imp === null ? null : imp + (com ?? 0);
+}
+
 const recortar = (s: string) => enmascarar(s.replace(/\s+/g, ' ').trim()).slice(0, MAX_DESCRIPCION);
 
 // ─── Los moldes ──────────────────────────────────────────────────────────────
 
 // La hora es opcional en cada molde: el que la encuentra en el aviso la pone, y
 // si no, `leerCorreo` usa la de llegada del correo.
-type Base = Omit<MovimientoDeCorreo, 'banco' | 'hora'> & { hora?: string | null };
+type Base = Omit<MovimientoDeCorreo, 'banco' | 'hora' | 'cargos'> & { hora?: string | null; cargos?: number | null };
 
 function consumoPopular(plano: string, asunto: string, recibido: string): Base | 'no-aprobada' | null {
   const retiro = /retiro/i.test(asunto);
@@ -297,10 +332,11 @@ function banreservas(plano: string, asunto: string, recibido: string): Base | nu
 
   if (/recibida/i.test(plano.slice(0, 200)) || /transferencia recibida/i.test(plano)) {
     const quien = persona(origen);
+    const propia = mismaPersona(origen, destino);
     return {
       tipo: 'transferencia_recibida', ...monto, fecha, hora, comercio: quien,
-      descripcion: recortar(quien ? `Transferencia de ${quien}` : 'Transferencia recibida'),
-      matchKey: quien ? `de:${claveDeComercio(quien)}` : 'de:', ultimos4: ultimos4De(destino), propia: false,
+      descripcion: recortar(propia ? ENTRE_TUS_CUENTAS : quien ? `Transferencia de ${quien}` : 'Transferencia recibida'),
+      matchKey: quien ? `de:${claveDeComercio(quien)}` : 'de:', ultimos4: ultimos4De(destino), propia,
     };
   }
   if (/dep[oó]sito|dep de/i.test(asunto + ' ' + transaccion)) {
@@ -311,19 +347,22 @@ function banreservas(plano: string, asunto: string, recibido: string): Base | nu
       matchKey: 'dep:banreservas', ultimos4: ultimos4De(destino), propia: false,
     };
   }
+  const cargos = cargosDe(campo(plano, 'Impuestos', sig('Impuestos')), campo(plano, 'Comisi[oó]n', sig('Comisión')));
   if (/retiro/i.test(transaccion)) {
     return {
       tipo: 'retiro', ...monto, fecha, hora, comercio: 'Retiro de efectivo',
       descripcion: recortar(`Retiro de efectivo · ${transaccion}`), matchKey: 'retiro',
-      ultimos4: ultimos4De(origen), propia: false,
+      ultimos4: ultimos4De(origen), propia: false, cargos,
     };
   }
   const quien = persona(destino);
   const aCuenta = ultimos4De(destino);
+  const propia = mismaPersona(origen, destino);
   return {
     tipo: 'transferencia_enviada', ...monto, fecha, hora, comercio: quien,
-    descripcion: recortar(nota || (quien ? `Transferencia a ${quien}` : transaccion || 'Transferencia')),
-    matchKey: aCuenta ? `a:${aCuenta}` : 'a:', ultimos4: ultimos4De(origen), propia: false,
+    descripcion: recortar(nota || (propia ? ENTRE_TUS_CUENTAS : quien ? `Transferencia a ${quien}` : transaccion || 'Transferencia')),
+    matchKey: aCuenta ? `a:${aCuenta}` : 'a:', ultimos4: ultimos4De(origen), propia,
+    cargos,
   };
 }
 
@@ -353,7 +392,7 @@ function qik(plano: string, recibido: string): Base | null {
     const quien = nombreCorto(toke[3]);
     return {
       tipo: 'transferencia_recibida', ...monto, fecha, hora: horaEn(fechaTxt), comercio: quien,
-      descripcion: recortar(propia ? 'Transferencia entre tus cuentas' : `Transferencia de ${quien}`),
+      descripcion: recortar(propia ? ENTRE_TUS_CUENTAS : `Transferencia de ${quien}`),
       matchKey: `de:${claveDeComercio(toke[3])}`, ultimos4: toke[4], propia,
     };
   }
@@ -393,7 +432,7 @@ export function leerCorreo(correo: CorreoCrudo): LecturaDeCorreo {
   if (leido === 'no-aprobada') return { ok: false, motivo: 'no-aprobada' };
   if (!leido) return { ok: false, motivo: 'no-entendido' };
   const hora = leido.hora ?? horaDelCorreo(correo.recibido, leido.fecha);
-  return { ok: true, movimiento: { banco, ...leido, hora } };
+  return { ok: true, movimiento: { banco, ...leido, hora, cargos: leido.cargos ?? null } };
 }
 
 /** Sale plata de la cuenta: se anota como gasto. */

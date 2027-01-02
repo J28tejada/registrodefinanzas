@@ -288,7 +288,7 @@ async function probarHerramientas() {
   await rechaza('un monto negativo', ejecutar(ops, 'anotar_movimiento', { cuenta_id: 'cta-1', tipo: 'gasto', monto: -5, categoria: 'Hogar' }), 'mayor que cero');
   await rechaza('tres decimales', ejecutar(ops, 'anotar_movimiento', { cuenta_id: 'cta-1', tipo: 'gasto', monto: 10.005, categoria: 'Hogar' }), 'decimales');
   await rechaza('una fecha imposible', ejecutar(ops, 'anotar_movimiento', { cuenta_id: 'cta-1', tipo: 'gasto', monto: 10, categoria: 'Hogar', fecha: '2026-02-30' }), 'fecha');
-  await rechaza('un ingreso con tarjeta', ejecutar(ops, 'anotar_movimiento', { cuenta_id: 'cta-1', tipo: 'ingreso', monto: 10, categoria: 'Salario', medio_de_pago_id: 'tj-1' }), 'ingreso');
+  await rechaza('un ingreso a una cuenta que no existe', ejecutar(ops, 'anotar_movimiento', { cuenta_id: 'cta-1', tipo: 'ingreso', monto: 10, categoria: 'Salario', medio_de_pago_id: 'tj-9' }), 'no existe');
   t.igual('nada de eso se anotó', movs.length, 1);
 
   const r = await ejecutar(ops, 'anotar_movimiento', {

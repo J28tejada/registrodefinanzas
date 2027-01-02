@@ -17,7 +17,8 @@ export const CORREO = {
   conectarPuntos: [
     'Popular, Banreservas y Qik se leen con reglas propias: nada sale de la app.',
     'Un aviso de otro banco lo lee la IA de Google, y te lo marca para revisar.',
-    'Se anota solo lo que no deja dudas. Lo que leyó la IA, lo que parece repetido, lo de dólares y la plata entre tus cuentas te espera acá.',
+    'Se anota solo lo que no deja dudas. Lo que leyó la IA, lo que parece repetido y lo de dólares te espera acá.',
+    'La plata entre tus cuentas se anota como traspaso: no cuenta como gasto ni como ingreso.',
     'Solo lectura: no se envía ni se cambia nada en tu correo.',
   ],
   conectarBoton: 'Conectar con Gmail',
@@ -37,7 +38,8 @@ export const CORREO = {
   faltaMigracion: 'Falta actualizar la base de datos (migración 0025) para guardar los avisos.',
   errorDeRevision: 'No se pudo revisar el correo. Probá de nuevo en un rato.',
   pistaRetiro: 'Retiro de efectivo: lo que gastes en efectivo se anota cuando lo gastás.',
-  pistaPropia: 'Parece plata entre tus cuentas: no entra ni sale.',
+  pistaRetiroATuEfectivo: 'Retiro de efectivo: pasa de tu cuenta a tu efectivo.',
+  pistaPropia: 'Parece plata entre tus cuentas: se anota como traspaso, no como gasto ni ingreso.',
   pistaIa: 'Lo leyó la IA: revisá el monto y la fecha.',
 } as const;
 
@@ -66,12 +68,17 @@ export function avisoDelTablero(n: number): string {
   return n === 1 ? '1 movimiento del correo por confirmar' : `${n} movimientos del correo por confirmar`;
 }
 
-/** Las pistas de un aviso, en orden de importancia. */
-export function pistasDe(c: CorreoPorConfirmar, fechaLegible: (iso: string) => string): string[] {
+/**
+ * Las pistas de un aviso, en orden de importancia. `esTraspaso` lo dice
+ * `traspasoDelCorreo`, con las cuentas de la Billetera.
+ */
+export function pistasDe(
+  c: CorreoPorConfirmar, fechaLegible: (iso: string) => string, esTraspaso = false,
+): string[] {
   const p: string[] = [];
   if (c.posibleRepetido) p.push(pistaRepetido(c.posibleRepetido.descripcion, fechaLegible(c.posibleRepetido.fecha)));
-  if (c.tipo === 'retiro') p.push(CORREO.pistaRetiro);
-  if (c.propia) p.push(CORREO.pistaPropia);
+  if (c.tipo === 'retiro') p.push(esTraspaso ? CORREO.pistaRetiroATuEfectivo : CORREO.pistaRetiro);
+  else if (c.propia || esTraspaso) p.push(CORREO.pistaPropia);
   if (c.leido_por === 'ia') p.push(CORREO.pistaIa);
   return p;
 }

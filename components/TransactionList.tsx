@@ -9,6 +9,8 @@ import { useEffect, useState } from 'react';
 import { Check, Pencil, Trash2, Mic, Bot, Pencil as PencilIcon, MessageCircle, Send, Receipt, User, FileText } from 'lucide-react';
 import { createClient } from '@/lib/supabase/browser';
 import { esPorAsignar } from '@/lib/por-asignar';
+import { faltaLaCuenta } from '@/lib/cuadre';
+import { preguntaDeCuenta } from '@/lib/cuadre-textos';
 
 // Una trazabilidad que solo sirve consultando la base no le sirve al usuario.
 // Tipado contra TransactionSource: un origen nuevo sin insignia no compila, en
@@ -38,7 +40,7 @@ interface TransactionListProps {
 export default function TransactionList({
   transactions, onEdit, onDelete, loading, elegidos = null, onAlternar,
 }: TransactionListProps) {
-  const { currentLedger, ledgers } = useLedger();
+  const { currentLedger, ledgers, inicioDelCuadre } = useLedger();
   const { dibujoDe } = useCategories();
   const fmt = useFormatters();
   // Para no repetir tu propio nombre en cada fila: solo se muestra el del otro.
@@ -147,10 +149,15 @@ export default function TransactionList({
                     </span>
                   </>
                 )}
-                {tx.payment_method && (
+                {/* Lo que falta pesa más que el nombre: una débito sin unir
+                    tiene nombre y tampoco dice de qué cuenta salió. */}
+                {(tx.payment_method || faltaLaCuenta(tx, inicioDelCuadre, miId)) && (
                   <>
                     <span>·</span>
-                    <span>{tx.payment_method}</span>
+                    {tx.payment_method && <span>{tx.payment_method}</span>}
+                    {faltaLaCuenta(tx, inicioDelCuadre, miId) && (
+                      <span className="text-aviso font-medium">{preguntaDeCuenta(tx.type)}</span>
+                    )}
                   </>
                 )}
                 {/* Solo cuando no se cargó a mano, que es lo normal. El lápiz de

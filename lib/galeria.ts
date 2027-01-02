@@ -12,6 +12,7 @@
  * Cada pieza se envuelve del otro lado en un contenedor con su `id`, que es lo
  * que el comparador busca para recortar la captura.
  */
+import type { CuentaEnCuadre } from './cuadre';
 import {
   BudgetProgress, Card, CardBalance, CardPayment, Category, LedgerWithStats, Transaction, TransactionType,
 } from './types';
@@ -499,9 +500,48 @@ export const PASE_HOJA: Pieza & {
   ],
 };
 
+/**
+ * Una cuenta del cuadre: la que dio, y la que no con una pista de cada tipo.
+ * Cuentas y montos inventados, como todo acá.
+ */
+export const CUADRE_DE_CUENTAS: (Pieza & { cuenta: CuentaEnCuadre })[] = [
+  {
+    id: 'cuadre-da', titulo: 'Cuadre · da igual', ancho: 361,
+    cuenta: {
+      id: 'c1', name: 'Ahorro Luna', kind: 'savings', last4: '1111', color: 'green',
+      inicio: { fecha: '2030-01-01', hora: '09:00', saldo: 1000000 }, saldo: 845000, estado: 'cuadra',
+      ultimo: { fecha: '2030-01-16', hora: '08:50', real: 845000, app: 845000, appAlGuardar: null, diferencia: 0 },
+      desde: { fecha: '2030-01-01', hora: '09:00' }, pistas: [], debitos: [],
+    },
+  },
+  {
+    id: 'cuadre-no-da', titulo: 'Cuadre · no da, con lo que puede ser', ancho: 361,
+    cuenta: {
+      id: 'c2', name: 'Corriente Sol', kind: 'checking', last4: '2222', color: 'blue',
+      inicio: { fecha: '2030-01-01', hora: '09:00', saldo: 2500000 }, saldo: 1830000, estado: 'no-cuadra',
+      ultimo: { fecha: '2030-01-16', hora: '08:50', real: 1785000, app: 1830000, appAlGuardar: null, diferencia: -45000 },
+      desde: { fecha: '2030-01-01', hora: '09:00' }, debitos: ['Débito Sol'],
+      pistas: [
+        {
+          clase: 'sin-cuenta', id: 'p1', ref: { tipo: 'movimiento', id: 'm1' }, titulo: 'Almuerzo', fecha: '2030-01-12', hora: null,
+          entra: false, centavos: 45000, dolares: null, efecto: -45000, cuadra: true,
+        },
+        {
+          clase: 'aviso', id: 'p2', ref: { tipo: 'aviso', id: 'a1' }, titulo: 'Farmacia Luna', fecha: '2030-01-10', hora: '18:20',
+          entra: false, centavos: 82000, dolares: null, efecto: -82000, cuadra: false, avisoPendiente: true,
+        },
+        {
+          clase: 'dolares', id: 'p3', ref: { tipo: 'movimiento', id: 'm2' }, titulo: 'Suscripción', fecha: '2030-01-08', hora: null,
+          entra: false, centavos: 60000, dolares: 10, efecto: null, cuadra: false,
+        },
+      ],
+    },
+  },
+];
+
 /** Todas las piezas, para que el comparador sepa qué recortar. */
 export const PIEZAS: Pieza[] = [
   ...RESUMENES, ...PRESUPUESTOS, ...ICONOS, ...MOVIMIENTOS, ...MOVIMIENTOS_ANCHO,
   ...ESTADOS_DE_CUENTA, ...DIAS_PARA_PAGAR, EXTRACTO_RESUMEN, ...EXTRACTO_SECCIONES, EXTRACTO_HOJA,
-  MOVIMIENTOS_ELIGIENDO, PASE_HOJA,
+  MOVIMIENTOS_ELIGIENDO, PASE_HOJA, ...CUADRE_DE_CUENTAS,
 ];

@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getAllLedgersWithStats } from '@compartido/db';
-import { BorradorDeMovimiento, Ledger, LedgerWithStats, Transaction, TransactionType } from '@compartido/types';
+import { getAllLedgersWithStats, getCards } from '@compartido/db';
+import { inicioDelCuadre as leerInicio, InicioDelCuadre, SIN_CUADRE } from '@compartido/cuadre';
+import { BorradorDeMovimiento, Ledger, LedgerWithStats, TipoDelFormulario, Transaction, Traspaso } from '@compartido/types';
 import { db } from '../lib/datos';
 import { useSesion } from './ContextoDeSesion';
 
@@ -26,20 +27,28 @@ interface Contexto {
   movimientoEnEdicion: Transaction | null;
   /** Abre el modal sobre un movimiento existente. */
   abrirMovimiento: (tx: Transaction) => void;
+  /** Lo mismo para un traspaso entre cuentas propias. */
+  traspasoEnEdicion: Traspaso | null;
+  abrirTraspaso: (t: Traspaso) => void;
   /** Con qué tipo arranca el modal en blanco. Lo cambia el widget de la pantalla de inicio. */
-  tipoNuevo: TransactionType;
+  tipoNuevo: TipoDelFormulario;
   /** Lo que el modal nuevo trae ya puesto (un aviso del correo). */
   borradorNuevo: BorradorDeMovimiento | null;
   /**
-   * Abre el modal ya en gasto o en ingreso, con un borrador si viene, y avisa
-   * con el movimiento creado cuando se guarda.
+   * Abre el modal ya en gasto, en ingreso o en traspaso, con un borrador si
+   * viene, y avisa cuando se guarda: con el movimiento creado, o con null si fue
+   * un traspaso, que no es un movimiento.
    */
-  nuevoMovimiento: (tipo: TransactionType, borrador?: BorradorDeMovimiento, alGuardar?: (tx: Transaction) => void) => void;
+  nuevoMovimiento: (tipo: TipoDelFormulario, borrador?: BorradorDeMovimiento, alGuardar?: (tx: Transaction | null) => void) => void;
   /** Lo llama el modal global al guardar uno nuevo. */
-  avisarNuevoGuardado: (tx: Transaction) => void;
+  avisarNuevoGuardado: (tx: Transaction | null) => void;
   /** Sube cada vez que se guarda un movimiento, en cualquier pantalla. */
   transactionVersion: number;
   notifyTransactionSaved: () => void;
+  /** Desde cuándo se lleva el cuadre, para señalar lo que no dice de qué cuenta es. */
+  inicioDelCuadre: InicioDelCuadre;
+  /** Después de tocar la Billetera o un saldo inicial. */
+  refrescarInicio: () => Promise<void>;
 }
 
 const ContextoDeCuenta = createContext<Contexto>({
@@ -53,12 +62,16 @@ const ContextoDeCuenta = createContext<Contexto>({
   setGlobalAddOpen: () => {},
   movimientoEnEdicion: null,
   abrirMovimiento: () => {},
+  traspasoEnEdicion: null,
+  abrirTraspaso: () => {},
   tipoNuevo: 'expense',
   borradorNuevo: null,
   nuevoMovimiento: () => {},
   avisarNuevoGuardado: () => {},
   transactionVersion: 0,
   notifyTransactionSaved: () => {},
+  inicioDelCuadre: SIN_CUADRE,
+  refrescarInicio: async () => {},
 });
 
 export function useCuenta() {
@@ -88,11 +101,12 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [globalAddOpen, setGlobalAddOpenState] = useState(false);
   const [movimientoEnEdicion, setMovimientoEnEdicion] = useState<Transaction | null>(null);
-  const [tipoNuevo, setTipoNuevo] = useState<TransactionType>('expense');
+  const [traspasoEnEdicion, setTraspasoEnEdicion] = useState<Traspaso | null>(null);
+  const [tipoNuevo, setTipoNuevo] = useState<TipoDelFormulario>('expense');
   const [borradorNuevo, setBorradorNuevo] = useState<BorradorDeMovimiento | null>(null);
   // En una ref y no en el estado: es una función de quien abrió el modal, y
   // guardarla como estado la haría llamar a React con ella como actualizador.
-  const alGuardarNuevo = useRef<((tx: Transaction) => void) | null>(null);
+  const alGuardarNuevo = useRef<((tx: Transaction | null) => void) | null>(null);
   const [transactionVersion, setTransactionVersion] = useState(0);
   const restaurada = useRef(false);
 
@@ -108,7 +122,8 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
    */
   const setGlobalAddOpen = useCallback((v: boolean) => {
     if (!v) {
-      setMovimientoEnEdicion(null); setTipoNuevo('expense'); setBorradorNuevo(null); alGuardarNuevo.current = null;
+      setMovimientoEnEdicion(null); setTraspasoEnEdicion(null);
+      setTipoNuevo('expense'); setBorradorNuevo(null); alGuardarNuevo.current = null;
     }
     setGlobalAddOpenState(v);
   }, []);
@@ -117,21 +132,39 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
   // si abriera en gasto, el atajo ahorraría un toque y costaría otro. Al
   // cerrar vuelve a gasto, que es lo que espera el botón + de siempre.
   const nuevoMovimiento = useCallback((
-    tipo: TransactionType, borrador?: BorradorDeMovimiento, alGuardar?: (tx: Transaction) => void,
+    tipo: TipoDelFormulario, borrador?: BorradorDeMovimiento, alGuardar?: (tx: Transaction | null) => void,
   ) => {
     setMovimientoEnEdicion(null);
+    setTraspasoEnEdicion(null);
     setTipoNuevo(tipo);
     setBorradorNuevo(borrador ?? null);
     alGuardarNuevo.current = alGuardar ?? null;
     setGlobalAddOpenState(true);
   }, []);
 
-  const avisarNuevoGuardado = useCallback((tx: Transaction) => { alGuardarNuevo.current?.(tx); }, []);
+  const avisarNuevoGuardado = useCallback((tx: Transaction | null) => { alGuardarNuevo.current?.(tx); }, []);
 
   const abrirMovimiento = useCallback((tx: Transaction) => {
+    setTraspasoEnEdicion(null);
     setMovimientoEnEdicion(tx);
     setGlobalAddOpenState(true);
   }, []);
+
+  const abrirTraspaso = useCallback((t: Traspaso) => {
+    setMovimientoEnEdicion(null);
+    setTraspasoEnEdicion(t);
+    setGlobalAddOpenState(true);
+  }, []);
+
+  const [inicioDelCuadre, setInicioDelCuadre] = useState<InicioDelCuadre>(SIN_CUADRE);
+  const refrescarInicio = useCallback(async () => {
+    if (!session?.user?.id) { setInicioDelCuadre(SIN_CUADRE); return; }
+    try {
+      setInicioDelCuadre(leerInicio(await getCards(db(session.user.id), true)));
+    } catch {
+      // Sin esto solo falta la etiqueta de las listas; el cuadre avisa igual.
+    }
+  }, [session?.user?.id]);
 
   const refreshLedgers = useCallback(async () => {
     if (!session?.user?.id) { setLedgers([]); return; }
@@ -142,7 +175,7 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
     }
   }, [session?.user?.id]);
 
-  useEffect(() => { refreshLedgers(); }, [refreshLedgers]);
+  useEffect(() => { refreshLedgers(); refrescarInicio(); }, [refreshLedgers, refrescarInicio]);
 
   // La cuenta guardada se restaura una sola vez, cuando ya hay lista contra la
   // cual buscarla.
@@ -178,8 +211,9 @@ export function ProveedorDeCuenta({ children }: { children: React.ReactNode }) {
     <ContextoDeCuenta.Provider value={{
       currentLedger, setCurrentLedger, ledgers, refreshLedgers,
       selectorOpen, setSelectorOpen, globalAddOpen, setGlobalAddOpen,
-      movimientoEnEdicion, abrirMovimiento, tipoNuevo, borradorNuevo, nuevoMovimiento, avisarNuevoGuardado,
-      transactionVersion, notifyTransactionSaved,
+      movimientoEnEdicion, abrirMovimiento, traspasoEnEdicion, abrirTraspaso,
+      tipoNuevo, borradorNuevo, nuevoMovimiento, avisarNuevoGuardado,
+      transactionVersion, notifyTransactionSaved, inicioDelCuadre, refrescarInicio,
     }}>
       {children}
     </ContextoDeCuenta.Provider>

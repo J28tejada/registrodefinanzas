@@ -1,4 +1,4 @@
-import { Ledger, TransactionScope, TransactionType, UserSettings } from '@/lib/types';
+import { Card, Ledger, TransactionScope, TransactionType, UserSettings } from '@/lib/types';
 import { Formatters } from '@/lib/format';
 import { Db } from '@/lib/db';
 
@@ -10,6 +10,9 @@ export const CHANNEL_LABEL: Record<Channel, string> = {
   telegram: 'Telegram',
 };
 
+/** Una cuenta, tarjeta o efectivo de la Billetera, con el nombre que se le muestra. */
+export interface Medio { id: string; nombre: string }
+
 /** Un movimiento propuesto por el agente, todavía sin escribir. */
 export interface MovimientoPropuesto {
   tipo: 'ingreso' | 'gasto';
@@ -20,6 +23,10 @@ export interface MovimientoPropuesto {
   /** YYYY-MM-DD */
   fecha: string;
   metodo_pago: string | null;
+  /** De qué cuenta salió o a cuál entró, si lo dijo. Las pendientes viejas no lo traen. */
+  medio?: Medio | null;
+  /** Ya lleva el cuadre y no dijo la cuenta: se le pregunta antes de anotar. */
+  falta_medio?: boolean;
   /** Cuántas unidades. 1 en el caso normal. */
   cantidad: number;
   /**
@@ -31,10 +38,21 @@ export interface MovimientoPropuesto {
   receipt_url: string | null;
 }
 
+/** Plata entre dos cuentas propias: un retiro, un depósito, el pago de la tarjeta. */
+export interface TraspasoPropuesto {
+  de: Medio;
+  a: Medio;
+  monto: number;
+  /** YYYY-MM-DD */
+  fecha: string;
+  nota: string;
+}
+
 export type PendingKind = 'registrar_movimientos';
 
 export interface PendingPayload {
   movimientos: MovimientoPropuesto[];
+  traspasos?: TraspasoPropuesto[];
 }
 
 export interface PendingAction {
@@ -87,6 +105,8 @@ export interface Contexto {
   fmt: Formatters;
   ledger: Ledger | null;
   scope: TransactionScope;
+  /** Su Billetera: las cuentas de banco, las tarjetas y el efectivo de quien escribe. */
+  cards: Card[];
   /** Cómo pidió que le llamen. null hasta que lo diga. */
   nombre: string | null;
   /**

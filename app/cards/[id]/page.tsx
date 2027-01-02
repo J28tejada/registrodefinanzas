@@ -12,12 +12,14 @@ import CardForm from '@/components/CardForm';
 import CardStatement from '@/components/CardStatement';
 import CardTimeline from '@/components/CardTimeline';
 import TransactionList from '@/components/TransactionList';
+import TransferList from '@/components/TransferList';
 import { useFormatters } from '@/components/SettingsContext';
 import { useLedger } from '@/components/LedgerContext';
 import {
-  CardDetail, CARD_KIND_LABEL, LEDGER_COLOR_MAP, Transaction, llevaSaldo,
+  CardDetail, CARD_KIND_LABEL, LEDGER_COLOR_MAP, Transaction, Traspaso, llevaSaldo,
 } from '@/lib/types';
 import { ENTRADAS } from '@/lib/extractos/textos-plan';
+import { CUADRE } from '@/lib/cuadre-textos';
 
 export default function CardDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -29,6 +31,8 @@ export default function CardDetailPage() {
   const [detalle, setDetalle] = useState<CardDetail | null>(null);
   const [movimientos, setMovimientos] = useState<Transaction[]>([]);
   const [mediosDePago, setMediosDePago] = useState<{ id: string; name: string }[]>([]);
+  const [cuentas, setCuentas] = useState<{ id: string; name: string; last4: string }[]>([]);
+  const [traspasoEditando, setTraspasoEditando] = useState<Traspaso | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [editando, setEditando] = useState(false);
@@ -46,6 +50,7 @@ export default function CardDetailPage() {
       setDetalle(datos.detail);
       setMovimientos(datos.transactions ?? []);
       setMediosDePago(datos.mediosDePago ?? []);
+      setCuentas(datos.cuentas ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cargar el medio de pago');
     } finally {
@@ -209,6 +214,21 @@ export default function CardDetailPage() {
         />
       )}
 
+      {/* Lo que hay ahora en una cuenta de banco o en el efectivo. */}
+      {detalle.saldo !== null && (
+        <Link
+          href="/cuadre"
+          className="bg-panel border border-t-borde-luz border-linea hover:border-linea-fuerte rounded-2xl p-4 sm:p-5 flex items-center gap-3 transition-colors"
+        >
+          <div className="flex-1 min-w-0">
+            <p className="text-xs text-tinta-2">{CUADRE.segunLaApp}</p>
+            <p className="text-xl font-semibold text-tinta mt-1 truncate">{fmt.money(detalle.saldo)}</p>
+          </div>
+          <span className="text-xs font-medium text-tinta-2">{CUADRE.titulo}</span>
+          <ChevronRight className="w-4 h-4 text-tinta-3 flex-shrink-0" />
+        </Link>
+      )}
+
       {/* Cuánto se debe, cuánto queda de cupo y cuándo vence. Va arriba del
           historial: es la pregunta con la que uno entra a una tarjeta de
           crédito, el gasto del mes viene después. */}
@@ -366,11 +386,26 @@ export default function CardDetailPage() {
         )}
       </div>
 
+      {/* Lo que entró y salió sin ser gasto ni ingreso: sin esto la lista de
+          arriba no explica el saldo. Los pagos de una de crédito ya están en su
+          estado de cuenta. */}
+      {!llevaSaldo(card) && detalle.traspasos.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium text-tinta">{CUADRE.traspasosTitulo}</p>
+          <TransferList
+            traspasos={detalle.traspasos} cards={cuentas}
+            onEditar={t => { setTraspasoEditando(t); setModalAbierto(true); }}
+            onBorrado={movimientoGuardado}
+          />
+        </div>
+      )}
+
       <AddTransactionModal
         isOpen={modalAbierto}
-        onClose={() => { setModalAbierto(false); setTxEditando(null); }}
+        onClose={() => { setModalAbierto(false); setTxEditando(null); setTraspasoEditando(null); }}
         onSave={movimientoGuardado}
         editingTransaction={txEditando}
+        traspasoEnEdicion={traspasoEditando}
       />
     </div>
   );

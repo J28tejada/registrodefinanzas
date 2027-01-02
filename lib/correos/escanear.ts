@@ -149,7 +149,7 @@ Respondé SOLO con JSON, sin markdown:
       // menos que puede inventar.
       tipo, ...monto, fecha, hora: horaDelCorreo(c.recibido, fecha), comercio,
       descripcion: enmascarar(comercio || c.asunto).slice(0, MAX_DESCRIPCION),
-      matchKey: claveDeComercio(crudo), ultimos4, propia: false,
+      matchKey: claveDeComercio(crudo), ultimos4, propia: false, cargos: null,
     };
   } catch {
     return null;

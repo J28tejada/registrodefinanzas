@@ -2,7 +2,10 @@
 
 import { useState, useEffect } from 'react';
 import { X, Loader2, CheckCircle2, AlertCircle, ChevronDown, Plus } from 'lucide-react';
-import { BorradorDeMovimiento, Transaction, TransactionType, TransactionScope, AIInterpretation, LEDGER_COLOR_MAP, Card, CARD_GROUPS } from '@/lib/types';
+import {
+  BorradorDeMovimiento, Transaction, TransactionType, TransactionScope, AIInterpretation, LEDGER_COLOR_MAP, Card,
+  TipoDelFormulario, Traspaso,
+} from '@/lib/types';
 import { useCategories, useCategoriesOf } from './CategoriesContext';
 import CategoryIcon from './CategoryIcon';
 import { useLedger } from './LedgerContext';
@@ -10,22 +13,30 @@ import { useFormatters } from './SettingsContext';
 import VoiceInput from './VoiceInput';
 import { avisoAlCambiarDeCuenta } from '@/lib/pasar-de-cuenta';
 import { DIBUJO_POR_ASIGNAR, POR_ASIGNAR, esPorAsignar } from '@/lib/por-asignar';
+import { MEDIO, TRASPASO, avisoSinCuenta } from '@/lib/cuadre-textos';
+import { cuentasDeTraspaso, pideCuenta } from '@/lib/cuadre';
+import CardSelect from './CardSelect';
 
 interface AddTransactionModalProps {
   isOpen: boolean;
   onClose: () => void;
-  /** Con el movimiento creado, si era uno nuevo. */
-  onSave: (tx?: Transaction) => void;
+  /**
+   * Con el movimiento creado, si era uno nuevo. `traspaso`: lo que se guardó no
+   * es un gasto ni un ingreso, y no está en la lista de movimientos.
+   */
+  onSave: (tx?: Transaction, traspaso?: boolean) => void;
   editingTransaction?: Transaction | null;
+  /** El traspaso que se corrige. */
+  traspasoEnEdicion?: Traspaso | null;
   /** Con qué tipo arranca uno nuevo. Los atajos de /nuevo lo abren ya en ingreso. */
-  tipoInicial?: TransactionType;
+  tipoInicial?: TipoDelFormulario;
   /** Lo que el nuevo trae ya puesto: un aviso del correo que se confirma. */
   borradorInicial?: BorradorDeMovimiento | null;
 }
 
 interface FormData {
   ledger_id: string;
-  type: TransactionType;
+  type: TipoDelFormulario;
   amount: string;
   category: string;
   /** Vacío = sin subcategoría. Elegirla es siempre opcional. */
@@ -34,10 +45,15 @@ interface FormData {
   date: string;
   /** Vacío = sin especificar. No es obligatorio: muchos gastos no lo tienen. */
   card_id: string;
+  /** 'HH:MM' o vacío. Importa el día en que se mira el saldo del banco. */
+  hora: string;
+  /** Las dos puntas de un traspaso. */
+  from_card_id: string;
+  to_card_id: string;
 }
 
 export default function AddTransactionModal({
-  isOpen, onClose, onSave, editingTransaction, tipoInicial = 'expense', borradorInicial = null,
+  isOpen, onClose, onSave, editingTransaction, traspasoEnEdicion = null, tipoInicial = 'expense', borradorInicial = null,
 }: AddTransactionModalProps) {
   const { currentLedger, ledgers, setSelectorOpen } = useLedger();
   const fmt = useFormatters();
@@ -54,6 +70,9 @@ export default function AddTransactionModal({
     // "Hoy" en la zona del usuario, no en la del navegador.
     date: fmt.today(),
     card_id: '',
+    hora: '',
+    from_card_id: '',
+    to_card_id: '',
   };
 
   const [form, setForm] = useState<FormData>(defaultForm);
@@ -81,8 +100,11 @@ export default function AddTransactionModal({
   // Derive scope from selected ledger
   const selectedLedger = ledgers.find(l => l.id === form.ledger_id) ?? currentLedger;
   const scope: TransactionScope = selectedLedger?.type ?? 'personal';
+  const esTraspaso = form.type === 'traspaso';
+  // Lo que es cuando no es un traspaso: las categorías son de gasto o de ingreso.
+  const tipo: TransactionType = form.type === 'income' ? 'income' : 'expense';
   // Las de la cuenta elegida: cada cuenta tiene su propia lista.
-  const categories = para(form.type);
+  const categories = para(tipo);
   const elegida = categories.find(c => c.name === form.category) ?? null;
   const subcategorias = elegida ? subDe(elegida.id) : [];
   const porAsignar = esPorAsignar(form.category);
@@ -90,7 +112,7 @@ export default function AddTransactionModal({
   // la que allá no existe se crea al guardar. Se avisa antes, no después.
   const cambiaDeCuenta = !!editingTransaction && form.ledger_id !== (editingTransaction.ledger_id ?? '');
   const avisoDeCategoria = cambiaDeCuenta && form.category && !cargandoCats && !errorCats
-    ? avisoAlCambiarDeCuenta(form, categorias, selectedLedger?.name ?? '') : '';
+    ? avisoAlCambiarDeCuenta({ ...form, type: tipo }, categorias, selectedLedger?.name ?? '') : '';
   const [categoriasAbiertas, setCategoriasAbiertas] = useState(false);
   const [creandoCategoria, setCreandoCategoria] = useState(false);
 
@@ -105,19 +127,28 @@ export default function AddTransactionModal({
         description: editingTransaction.description,
         date: editingTransaction.date,
         card_id: editingTransaction.card_id ?? '',
+        hora: editingTransaction.hora ?? '',
+        from_card_id: '', to_card_id: '',
+      });
+    } else if (traspasoEnEdicion) {
+      const t = traspasoEnEdicion;
+      setForm({
+        ...defaultForm, type: 'traspaso', amount: String(t.amount), description: t.notes, date: t.date, hora: t.hora ?? '',
+        from_card_id: t.from_card_id ?? '', to_card_id: t.to_card_id,
       });
     } else {
       const b = borradorInicial ?? {};
       setForm({
         ...defaultForm, date: b.date ?? fmt.today(), ledger_id: currentLedger?.id ?? (ledgers[0]?.id ?? ''),
         amount: b.amount ?? '', description: b.description ?? '', category: b.category ?? '',
-        subcategory: b.subcategory ?? '', card_id: b.card_id ?? '',
+        subcategory: b.subcategory ?? '', card_id: b.card_id ?? '', hora: b.hora ?? '',
+        from_card_id: b.from_card_id ?? '', to_card_id: b.to_card_id ?? '',
       });
     }
     setInterpretation(null);
     setError('');
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingTransaction, isOpen, currentLedger, ledgers.length, tipoInicial, borradorInicial]);
+  }, [editingTransaction, traspasoEnEdicion, isOpen, currentLedger, ledgers.length, tipoInicial, borradorInicial]);
 
   const handleVoiceTranscript = async (text: string) => {
     setInterpreting(true);
@@ -148,8 +179,51 @@ export default function AddTransactionModal({
     }
   };
 
+  /**
+   * Cambia el tipo llevándose lo que sigue sirviendo: la cuenta de un gasto es
+   * de donde sale el traspaso, y la de un ingreso es a donde entra.
+   */
+  const cambiarTipo = (nuevo: TipoDelFormulario) => setForm(p => {
+    if (nuevo === p.type) return p;
+    if (nuevo === 'traspaso') {
+      return {
+        ...p, type: nuevo,
+        from_card_id: p.from_card_id || (p.type === 'expense' ? p.card_id : ''),
+        to_card_id: p.to_card_id || (p.type === 'income' ? p.card_id : ''),
+      };
+    }
+    // De gasto a ingreso se suelta: con qué se pagó no es a dónde entró.
+    const card_id = p.type !== 'traspaso' ? '' : nuevo === 'expense' ? p.from_card_id : p.to_card_id;
+    return { ...p, type: nuevo, category: '', subcategory: '', card_id };
+  });
+
+  const guardarTraspaso = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      const res = await fetch('/api/traspasos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from_card_id: form.from_card_id, to_card_id: form.to_card_id, amount: parseFloat(form.amount),
+          date: form.date, hora: form.hora || null, notes: form.description, source: borradorInicial?.source ?? 'manual',
+          transaction_id: editingTransaction?.id, email_id: borradorInicial?.email_id,
+          previo: traspasoEnEdicion ? { clase: traspasoEnEdicion.clase, id: traspasoEnEdicion.id } : undefined,
+        }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? 'Error al guardar');
+      onSave(undefined, true);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error al guardar');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (esTraspaso) { await guardarTraspaso(); return; }
     if (!form.amount || !form.category) {
       setError('Completa todos los campos requeridos');
       return;
@@ -165,9 +239,7 @@ export default function AddTransactionModal({
     }
     setSaving(true);
     setError('');
-    // La última palabra la tiene el tipo, no lo que quedó en el formulario: un
-    // ingreso viaja sin tarjeta aunque se hubiera elegido una antes de cambiarlo.
-    const cardId = form.type === 'expense' ? (form.card_id || null) : null;
+    const cardId = form.card_id || null;
     try {
       const url = editingTransaction
         ? `/api/transactions/${editingTransaction.id}`
@@ -178,7 +250,7 @@ export default function AddTransactionModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ledger_id: form.ledger_id,
-          type: form.type,
+          type: tipo,
           scope,
           amount: parseFloat(form.amount),
           category: form.category,
@@ -190,10 +262,7 @@ export default function AddTransactionModal({
           // movimiento conserva con qué se pagó.
           payment_method: cardId ? (cards.find(c => c.id === cardId)?.name ?? null) : null,
           source: borradorInicial?.source ?? (interpretation ? 'voice' : 'manual'),
-          // La hora del aviso del banco, si vino de uno. Si se cambió el día, ya
-          // no es la hora de este movimiento, y no se manda.
-          hora: !editingTransaction && borradorInicial?.hora && form.date === borradorInicial.date
-            ? borradorInicial.hora : undefined,
+          hora: form.hora || null,
         }),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? 'Error al guardar');
@@ -221,7 +290,7 @@ export default function AddTransactionModal({
             pegada arriba no alcanza: hay que estar adelante también. */}
         <div className="sticky top-0 z-10 vidrio border-b border-linea px-5 py-4 flex items-center justify-between">
           <h2 className="font-semibold text-tinta">
-            {editingTransaction ? 'Editar registro' : 'Nuevo registro'}
+            {traspasoEnEdicion ? TRASPASO.editar : editingTransaction ? 'Editar registro' : 'Nuevo registro'}
           </h2>
           <button onClick={onClose} className="text-tinta-2 hover:text-tinta transition-colors">
             <X className="w-5 h-5" />
@@ -230,7 +299,7 @@ export default function AddTransactionModal({
 
         <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 sm:space-y-5">
           {/* Voice input */}
-          {!editingTransaction && (
+          {!editingTransaction && !esTraspaso && (
             <div className="bg-hundido border border-linea-fuerte rounded-xl p-4 space-y-2">
               <p className="text-xs text-tinta-2 font-medium">Entrada de voz</p>
               <p className="text-xs text-tinta-2">
@@ -270,8 +339,9 @@ export default function AddTransactionModal({
             </div>
           )}
 
-          {/* Ledger picker */}
-          {ledgers.length > 0 && (
+          {/* Ledger picker. Un traspaso no es de ningún libro: mueve cuentas de
+              la Billetera, y el gasto sigue siendo cero en todos. */}
+          {ledgers.length > 0 && !esTraspaso && (
             <div className="space-y-1.5">
               <label className="text-xs text-tinta-2 font-medium">Cuenta</label>
               <div className="relative">
@@ -303,31 +373,53 @@ export default function AddTransactionModal({
           )}
 
           {/* Type toggle */}
-          <div className="space-y-1.5">
-            <label className="text-xs text-tinta-2 font-medium">Tipo</label>
-            <div className="grid grid-cols-2 gap-2">
-              {(['expense', 'income'] as const).map(t => (
-                <button
-                  key={t}
-                  type="button"
-                  // Al pasar a ingreso se suelta la tarjeta: si no, la elegida
-                  // como gasto se guardaría igual, con el campo ya oculto.
-                  onClick={() => setForm(p => ({
-                    ...p, type: t, category: '', subcategory: '', card_id: t === 'income' ? '' : p.card_id,
-                  }))}
-                  className={`py-2.5 rounded-lg text-sm font-medium transition-all ${
-                    form.type === t
-                      ? t === 'expense'
-                        ? 'bg-peligro/20 border-2 border-peligro text-peligro'
-                        : 'bg-acento/20 border-2 border-acento text-acento'
-                      : 'bg-hundido border-2 border-transparent text-tinta-2 hover:border-linea-fuerte'
-                  }`}
-                >
-                  {t === 'expense' ? '− Gasto' : '+ Ingreso'}
-                </button>
+          {!traspasoEnEdicion && (
+            <div className="space-y-1.5">
+              <label className="text-xs text-tinta-2 font-medium">Tipo</label>
+              <div className="grid grid-cols-3 gap-2">
+                {(['expense', 'income', 'traspaso'] as const).map(t => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => cambiarTipo(t)}
+                    className={`py-2.5 rounded-lg text-sm font-medium transition-all ${
+                      form.type === t
+                        ? t === 'expense'
+                          ? 'bg-peligro/20 border-2 border-peligro text-peligro'
+                          : t === 'income'
+                            ? 'bg-acento/20 border-2 border-acento text-acento'
+                            : 'bg-info/20 border-2 border-info text-info'
+                        : 'bg-hundido border-2 border-transparent text-tinta-2 hover:border-linea-fuerte'
+                    }`}
+                  >
+                    {t === 'expense' ? '− Gasto' : t === 'income' ? '+ Ingreso' : TRASPASO.boton}
+                  </button>
+                ))}
+              </div>
+              {esTraspaso && (
+                <p className="text-xs text-tinta-2 pt-1">
+                  {editingTransaction ? TRASPASO.reemplaza : TRASPASO.explica}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Las dos puntas */}
+          {esTraspaso && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {([['from_card_id', TRASPASO.saleDe], ['to_card_id', TRASPASO.entraA]] as const).map(([campo, etiqueta]) => (
+                <div key={campo} className="space-y-1.5 min-w-0">
+                  <label className="text-xs text-tinta-2 font-medium">{etiqueta} *</label>
+                  <CardSelect
+                    cards={cuentasDeTraspaso(cards, form[campo])}
+                    value={form[campo]}
+                    onChange={id => setForm(p => ({ ...p, [campo]: id }))}
+                    vacio={TRASPASO.elegir}
+                  />
+                </div>
               ))}
             </div>
-          </div>
+          )}
 
           {/* Amount */}
           <div className="space-y-1.5">
@@ -348,7 +440,7 @@ export default function AddTransactionModal({
           </div>
 
           {/* Category */}
-          <div className="space-y-1.5">
+          {!esTraspaso && <div className="space-y-1.5">
             <label className="text-xs text-tinta-2 font-medium">Categoría *</label>
 
             {/* Cerrada por defecto: la grilla se lleva media pantalla y empuja
@@ -363,9 +455,9 @@ export default function AddTransactionModal({
               {elegida
                 ? <CategoryIcon icon={elegida.icon} color={elegida.color} type={elegida.type} size="sm" />
                 : porAsignar
-                  ? <CategoryIcon {...DIBUJO_POR_ASIGNAR} type={form.type} size="sm" />
+                  ? <CategoryIcon {...DIBUJO_POR_ASIGNAR} type={tipo} size="sm" />
                   : form.category
-                    ? <CategoryIcon {...dibujoDe(form.category, form.type)} type={form.type} size="sm" />
+                    ? <CategoryIcon {...dibujoDe(form.category, tipo)} type={tipo} size="sm" />
                     : <span className="w-8 h-8 flex-shrink-0" />}
               <span className={`flex-1 min-w-0 truncate ${form.category ? 'text-tinta' : 'text-tinta-2'}`}>
                 {form.category || 'Seleccionar categoría'}
@@ -389,7 +481,7 @@ export default function AddTransactionModal({
                     porAsignar ? 'bg-hundido ring-1 ring-linea-fuerte' : 'hover:bg-hundido'
                   }`}
                 >
-                  <CategoryIcon {...DIBUJO_POR_ASIGNAR} type={form.type} size="sm" />
+                  <CategoryIcon {...DIBUJO_POR_ASIGNAR} type={tipo} size="sm" />
                   <span className={`text-2xs leading-tight text-center line-clamp-2 w-full break-words hyphens-auto px-0.5 ${
                     porAsignar ? 'text-tinta font-medium' : 'text-tinta'
                   }`}>
@@ -442,7 +534,7 @@ export default function AddTransactionModal({
 
             {creandoCategoria && (
               <NuevaCategoriaEnLinea
-                type={form.type}
+                type={tipo}
                 ledgerId={form.ledger_id}
                 onCreada={async nombre => {
                   await refrescarCategorias();
@@ -457,7 +549,7 @@ export default function AddTransactionModal({
                 lo mismo que dejar el formulario a medias. */}
             {porAsignar && !categoriasAbiertas && (
               <p className="text-xs text-tinta-2 pt-1">
-                {form.type === 'expense' ? 'Se descuenta del saldo igual' : 'Se suma al saldo igual'}, y
+                {tipo === 'expense' ? 'Se descuenta del saldo igual' : 'Se suma al saldo igual'}, y
                 queda en la lista de por asignar hasta que lo edites y le pongas la categoría.
               </p>
             )}
@@ -521,67 +613,66 @@ export default function AddTransactionModal({
                 ))}
               </div>
             )}
-          </div>
+          </div>}
 
           {/* Descripción: opcional. Muchos gastos no tienen nada que agregarle
               al nombre de la categoría, y obligar a escribir algo termina en
               "Gasto" o "Varios", que no dicen más que la categoría sola. */}
           <div className="space-y-1.5">
-            <label className="text-xs text-tinta-2 font-medium">Descripción</label>
+            <label className="text-xs text-tinta-2 font-medium">{esTraspaso ? TRASPASO.nota : 'Descripción'}</label>
             <input
               type="text"
               value={form.description}
               onChange={e => setForm(p => ({ ...p, description: e.target.value }))}
-              placeholder={form.category ? `Opcional — se anota como "${form.category}"` : 'Opcional'}
+              placeholder={form.category && !esTraspaso ? `Opcional — se anota como "${form.category}"` : 'Opcional'}
               className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5 text-tinta placeholder-tinta-3 focus:outline-none focus:border-tinta-3 text-sm"
             />
           </div>
 
-          {/* Date */}
-          <div className="space-y-1.5">
-            <label className="text-xs text-tinta-2 font-medium">Fecha *</label>
-            <input
-              type="date"
-              value={form.date}
-              onChange={e => setForm(p => ({ ...p, date: e.target.value }))}
-              className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5 text-tinta focus:outline-none focus:border-tinta-3 text-sm"
-              required
-            />
+          {/* Date. La hora es opcional y casi nunca hace falta: sirve para el día
+              en que se mira el saldo del banco, donde importa si el gasto fue
+              antes o después. */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5 min-w-0">
+              <label className="text-xs text-tinta-2 font-medium">Fecha *</label>
+              <input
+                type="date"
+                value={form.date}
+                // Si cambia el día, la hora que traía (la del aviso del banco, la
+                // de antes) ya no es la de este movimiento.
+                onChange={e => setForm(p => ({ ...p, date: e.target.value, hora: '' }))}
+                className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5 text-tinta focus:outline-none focus:border-tinta-3 text-sm"
+                required
+              />
+            </div>
+            <div className="space-y-1.5 min-w-0">
+              <label className="text-xs text-tinta-2 font-medium">{MEDIO.hora}</label>
+              <input
+                type="time"
+                value={form.hora}
+                onChange={e => setForm(p => ({ ...p, hora: e.target.value }))}
+                className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5 text-tinta focus:outline-none focus:border-tinta-3 text-sm"
+              />
+            </div>
           </div>
 
-          {/* Con qué se pagó. Opcional: la mayoría de los gastos se anotan sin
-              pensar en esto, y volverlo obligatorio agrega un paso a la acción
-              más frecuente de la app. Solo aparece si hay tarjetas cargadas.
-
-              Y solo en gastos: un ingreso no se paga con nada. Además el gasto
-              por tarjeta sale de `spent_by_card`, que cuenta únicamente gastos,
-              así que en un ingreso el dato no alimentaría ninguna vista. */}
-          {form.type === 'expense' && cards.length > 0 && (
+          {/* Con qué se pagó, o a dónde entró: es lo que mueve el saldo de cada
+              cuenta. Sigue sin ser obligatorio, porque volverlo obligatorio
+              agrega un paso a la acción más frecuente de la app, pero cuando ya
+              se lleva el cuadre se avisa qué pasa si se deja vacío. Solo aparece
+              si hay algo en la Billetera. */}
+          {!esTraspaso && cards.length > 0 && (
             <div className="space-y-1.5">
-              <label className="text-xs text-tinta-2 font-medium">Pagado con</label>
-              <div className="relative">
-                <select
-                  value={form.card_id}
-                  onChange={e => setForm(p => ({ ...p, card_id: e.target.value }))}
-                  className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5 pr-8 text-tinta focus:outline-none focus:border-tinta-3 text-sm appearance-none"
-                >
-                  <option value="">Sin especificar</option>
-                  {CARD_GROUPS.map(({ titulo, kinds }) => {
-                    const delGrupo = cards.filter(c => kinds.includes(c.kind));
-                    if (delGrupo.length === 0) return null;
-                    return (
-                      <optgroup key={titulo} label={titulo}>
-                        {delGrupo.map(c => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}{c.last4 ? ` ···· ${c.last4}` : ''}
-                          </option>
-                        ))}
-                      </optgroup>
-                    );
-                  })}
-                </select>
-                <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-tinta-2 pointer-events-none" />
-              </div>
+              <label className="text-xs text-tinta-2 font-medium">{tipo === 'expense' ? MEDIO.deGasto : MEDIO.deIngreso}</label>
+              <CardSelect
+                cards={cards}
+                value={form.card_id}
+                onChange={id => setForm(p => ({ ...p, card_id: id }))}
+                vacio={MEDIO.sinDecir}
+              />
+              {!form.card_id && pideCuenta(cards, form.date) && (
+                <p className="text-xs text-aviso">{avisoSinCuenta(tipo)}</p>
+              )}
             </div>
           )}
 
@@ -602,7 +693,8 @@ export default function AddTransactionModal({
             </button>
             <button
               type="submit"
-              disabled={saving || ledgers.length === 0}
+              disabled={saving || (ledgers.length === 0 && !esTraspaso)
+                || (esTraspaso && (!form.from_card_id || !form.to_card_id))}
               className="flex-1 py-2.5 bg-primario hover:bg-primario/85 disabled:opacity-50 text-sobre-primario rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-2"
             >
               {saving ? <><Loader2 className="w-4 h-4 animate-spin" /> Guardando...</> : 'Guardar'}

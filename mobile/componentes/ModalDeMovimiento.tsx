@@ -6,25 +6,30 @@ import { AlertCircle, ChevronDown, Plus, X } from 'lucide-react-native';
 import Texto from './Texto';
 import Selector from './Selector';
 import CampoDeFecha from './CampoDeFecha';
+import CampoDeHora from './CampoDeHora';
 import IconoDeCategoria from './IconoDeCategoria';
 import { useCuenta } from './ContextoDeCuenta';
 import { useSesion } from './ContextoDeSesion';
 import { useCategorias, useCategoriasDe } from './ContextoDeCategorias';
 import { useFormatters } from './ContextoDeAjustes';
 import { db } from '../lib/datos';
-import { createCategory, createTransaction, getCards, updateTransaction } from '@compartido/db';
+import { anotarTraspaso, createCategory, createTransaction, getCards, updateTransaction } from '@compartido/db';
 import {
-  BorradorDeMovimiento, Card, CARD_GROUPS, CARD_KIND_LABEL, LEDGER_COLOR_MAP, Transaction, TransactionType,
+  BorradorDeMovimiento, Card, CARD_GROUPS, CARD_KIND_LABEL, LEDGER_COLOR_MAP, TipoDelFormulario, Transaction,
+  TransactionType, Traspaso,
 } from '@compartido/types';
 import { avisoAlCambiarDeCuenta } from '@compartido/pasar-de-cuenta';
 import { DIBUJO_POR_ASIGNAR, POR_ASIGNAR, esPorAsignar } from '@compartido/por-asignar';
+import { cuentasDeTraspaso, pideCuenta } from '@compartido/cuadre';
+import { leerTraspaso } from '@compartido/cuadre-campos';
+import { MEDIO, TRASPASO, avisoSinCuenta } from '@compartido/cuadre-textos';
 import { useColores } from '../lib/colores';
 import Vidrio from './Vidrio';
 import BarraDelTeclado, { TECLADO_CON_LISTO } from './BarraDelTeclado';
 
 interface Borrador {
   ledger_id: string;
-  type: TransactionType;
+  type: TipoDelFormulario;
   amount: string;
   category: string;
   /** Vacío = sin subcategoría. Elegirla es siempre opcional. */
@@ -33,7 +38,21 @@ interface Borrador {
   date: string;
   /** Vacío = sin especificar. No es obligatorio: muchos gastos no lo tienen. */
   card_id: string;
+  /** 'HH:MM' o vacío. Importa el día en que se mira el saldo del banco. */
+  hora: string;
+  /** Las dos puntas de un traspaso. */
+  from_card_id: string;
+  to_card_id: string;
 }
+
+/** Los medios de la Billetera con sus grupos, como el CardSelect de la web. */
+const opcionesDe = (cards: Card[], vacio: string) => [
+  { valor: '', etiqueta: vacio },
+  ...CARD_GROUPS.flatMap(({ titulo, kinds }) =>
+    cards.filter(c => kinds.includes(c.kind)).map(c => ({
+      valor: c.id, etiqueta: `${c.name}${c.last4 ? ` ···· ${c.last4}` : ''}`, grupo: titulo,
+    }))),
+];
 
 /**
  * El gemelo de components/AddTransactionModal.tsx.
@@ -44,15 +63,20 @@ interface Borrador {
  * otra decisión. Por ahora el bloque no aparece, en lugar de aparecer roto.
  */
 export default function ModalDeMovimiento({
-  visible, onClose, onGuardado, editando, tipoInicial = 'expense', borradorInicial = null,
+  visible, onClose, onGuardado, editando, traspasoEnEdicion = null, tipoInicial = 'expense', borradorInicial = null,
 }: {
   visible: boolean;
   onClose: () => void;
-  /** Con el movimiento creado, si era uno nuevo. */
-  onGuardado: (tx?: Transaction) => void;
+  /**
+   * Con el movimiento creado, si era uno nuevo. `traspaso`: lo que se guardó no
+   * es un gasto ni un ingreso, y no está en la lista de movimientos.
+   */
+  onGuardado: (tx?: Transaction, traspaso?: boolean) => void;
   editando?: Transaction | null;
+  /** El traspaso que se corrige. */
+  traspasoEnEdicion?: Traspaso | null;
   /** Con qué tipo arranca uno nuevo. El widget abre "Ingreso" ya en ingreso. */
-  tipoInicial?: TransactionType;
+  tipoInicial?: TipoDelFormulario;
   /** Lo que el nuevo trae ya puesto: un aviso del correo que se confirma. */
   borradorInicial?: BorradorDeMovimiento | null;
 }) {
@@ -67,7 +91,7 @@ export default function ModalDeMovimiento({
     ledger_id: cuentaPorDefecto, type: tipoInicial, amount: '', category: '',
     subcategory: '', description: '',
     // "Hoy" en la zona del usuario, no en la del teléfono.
-    date: fmt.today(), card_id: '',
+    date: fmt.today(), card_id: '', hora: '', from_card_id: '', to_card_id: '',
   };
 
   const [form, setForm] = useState<Borrador>(vacio);
@@ -94,28 +118,40 @@ export default function ModalDeMovimiento({
         description: editando.description,
         date: editando.date,
         card_id: editando.card_id ?? '',
+        hora: editando.hora ?? '',
+        from_card_id: '', to_card_id: '',
+      });
+    } else if (traspasoEnEdicion) {
+      const t = traspasoEnEdicion;
+      setForm({
+        ...vacio, type: 'traspaso', amount: String(t.amount), description: t.notes, date: t.date, hora: t.hora ?? '',
+        from_card_id: t.from_card_id ?? '', to_card_id: t.to_card_id,
       });
     } else {
       const b = borradorInicial ?? {};
       setForm({
         ...vacio, date: b.date ?? fmt.today(), ledger_id: cuentaPorDefecto,
         amount: b.amount ?? '', description: b.description ?? '', category: b.category ?? '',
-        subcategory: b.subcategory ?? '', card_id: b.card_id ?? '',
+        subcategory: b.subcategory ?? '', card_id: b.card_id ?? '', hora: b.hora ?? '',
+        from_card_id: b.from_card_id ?? '', to_card_id: b.to_card_id ?? '',
       });
     }
     setError('');
     setCategoriasAbiertas(false);
     setCreandoCategoria(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editando, visible, cuentaPorDefecto, tipoInicial, borradorInicial]);
+  }, [editando, traspasoEnEdicion, visible, cuentaPorDefecto, tipoInicial, borradorInicial]);
 
   useEffect(() => {
     if (!visible || !usuario) return;
     getCards(db(usuario)).then(setCards).catch(() => setCards([]));
   }, [visible, usuario]);
 
+  const esTraspaso = form.type === 'traspaso';
+  // Lo que es cuando no es un traspaso: las categorías son de gasto o de ingreso.
+  const tipo: TransactionType = form.type === 'income' ? 'income' : 'expense';
   // Las de la cuenta elegida: cada cuenta tiene su propia lista.
-  const categorias = para(form.type);
+  const categorias = para(tipo);
   const elegida = categorias.find(c => c.name === form.category) ?? null;
   const subcategorias = elegida ? subDe(elegida.id) : [];
   const porAsignar = esPorAsignar(form.category);
@@ -124,10 +160,55 @@ export default function ModalDeMovimiento({
   // la que allá no existe se crea al guardar. Se avisa antes, no después.
   const cambiaDeCuenta = !!editando && form.ledger_id !== (editando.ledger_id ?? '');
   const avisoDeCategoria = cambiaDeCuenta && form.category && !cargandoCats && !errorCats
-    ? avisoAlCambiarDeCuenta(form, todas, cuentaElegida?.name ?? '') : '';
+    ? avisoAlCambiarDeCuenta({ ...form, type: tipo }, todas, cuentaElegida?.name ?? '') : '';
+
+  /**
+   * Cambia el tipo llevándose lo que sigue sirviendo: la cuenta de un gasto es
+   * de donde sale el traspaso, y la de un ingreso es a donde entra.
+   */
+  const cambiarTipo = (nuevo: TipoDelFormulario) => setForm(p => {
+    if (nuevo === p.type) return p;
+    if (nuevo === 'traspaso') {
+      return {
+        ...p, type: nuevo,
+        from_card_id: p.from_card_id || (p.type === 'expense' ? p.card_id : ''),
+        to_card_id: p.to_card_id || (p.type === 'income' ? p.card_id : ''),
+      };
+    }
+    // De gasto a ingreso se suelta: con qué se pagó no es a dónde entró.
+    const card_id = p.type !== 'traspaso' ? '' : nuevo === 'expense' ? p.from_card_id : p.to_card_id;
+    return { ...p, type: nuevo, category: '', subcategory: '', card_id };
+  });
+
+  const guardarTraspaso = async () => {
+    if (!usuario) return;
+    setGuardando(true);
+    setError('');
+    try {
+      const leido = leerTraspaso({
+        from_card_id: form.from_card_id, to_card_id: form.to_card_id, amount: parseFloat(form.amount),
+        date: form.date, hora: form.hora || null, notes: form.description, source: borradorInicial?.source ?? 'manual',
+        transaction_id: editando?.id, email_id: borradorInicial?.email_id,
+        previo: traspasoEnEdicion ? { clase: traspasoEnEdicion.clase, id: traspasoEnEdicion.id } : undefined,
+      });
+      if (!leido.ok) { setError(leido.error); return; }
+      const r = await anotarTraspaso(db(usuario), leido.pedido);
+      if (!r.ok) { setError(r.error); return; }
+      onGuardado(undefined, true);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error al guardar');
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const bloqueado = guardando || (ledgers.length === 0 && !esTraspaso)
+    || (esTraspaso && (!form.from_card_id || !form.to_card_id));
 
   const guardar = async () => {
     if (!usuario) return;
+    if (esTraspaso) { await guardarTraspaso(); return; }
     if (!form.amount || !form.category) { setError('Completa todos los campos requeridos'); return; }
     // Sin cuenta el movimiento queda huérfano: no aparece en ninguna vista de
     // cuenta ni suma a ningún saldo.
@@ -145,7 +226,7 @@ export default function ModalDeMovimiento({
       const cuenta = ledgers.find(l => l.id === form.ledger_id);
       const datos = {
         ledger_id: form.ledger_id,
-        type: form.type,
+        type: tipo,
         scope: (cuenta?.type ?? 'personal') as 'personal' | 'business',
         amount: parseFloat(form.amount),
         category: form.category,
@@ -158,6 +239,7 @@ export default function ModalDeMovimiento({
         payment_method: form.card_id ? (cards.find(c => c.id === form.card_id)?.name ?? null) : null,
         source: borradorInicial?.source ?? ('manual' as const),
         receipt_url: null,
+        hora: form.hora || null,
       };
       if (editando) {
         const guardado = await updateTransaction(d, editando.id, datos);
@@ -166,12 +248,7 @@ export default function ModalDeMovimiento({
         if (cambiaDeCuenta) refrescarCategorias();
         onGuardado();
       }
-      else {
-        // La hora del aviso del banco, si vino de uno. Si se cambió el día, ya
-        // no es la hora de este movimiento, y no se guarda.
-        const hora = borradorInicial?.hora && form.date === borradorInicial.date ? borradorInicial.hora : null;
-        onGuardado(await createTransaction(d, { ...datos, hora }));
-      }
+      else onGuardado(await createTransaction(d, datos));
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al guardar');
@@ -192,7 +269,7 @@ export default function ModalDeMovimiento({
           {/* La cabecera se queda arriba mientras el formulario scrollea. */}
           <View className="border-b border-linea px-5 py-4 flex-row items-center justify-between rounded-t-2xl">
             <Texto className="font-semibold text-tinta">
-              {editando ? 'Editar registro' : 'Nuevo registro'}
+              {traspasoEnEdicion ? TRASPASO.editar : editando ? 'Editar registro' : 'Nuevo registro'}
             </Texto>
             <Pressable onPress={onClose}><X size={20} color={paleta.tinta2} /></Pressable>
           </View>
@@ -216,7 +293,9 @@ export default function ModalDeMovimiento({
                   <Texto className="text-sobre-primario text-sm font-medium">Crear mi primera cuenta</Texto>
                 </Pressable>
               </View>
-            ) : (
+            ) : esTraspaso ? null : (
+              // Un traspaso no es de ningún libro: mueve cuentas de la
+              // Billetera, y el gasto sigue siendo cero en todos.
               <View className="gap-1.5">
                 <Texto className="text-xs text-tinta-2 font-medium leading-6">Cuenta</Texto>
                 <Selector
@@ -234,35 +313,56 @@ export default function ModalDeMovimiento({
               </View>
             )}
 
-            <View className="gap-1.5">
-              <Texto className="text-xs text-tinta-2 font-medium leading-6">Tipo</Texto>
-              <View className="flex-row gap-2">
-                {(['expense', 'income'] as const).map(t => {
-                  const activo = form.type === t;
-                  const caja = !activo ? 'bg-hundido border-2 border-transparent'
-                    : t === 'expense' ? 'bg-peligro/20 border-2 border-peligro'
-                    : 'bg-acento/20 border-2 border-acento';
-                  const color = !activo ? 'text-tinta-2'
-                    : t === 'expense' ? 'text-peligro' : 'text-acento';
-                  return (
-                    <Pressable
-                      key={t}
-                      // Al pasar a ingreso se suelta la tarjeta: si no, la elegida
-                      // como gasto se guardaría igual, con el campo ya oculto.
-                      onPress={() => setForm(p => ({
-                        ...p, type: t, category: '', subcategory: '',
-                        card_id: t === 'income' ? '' : p.card_id,
-                      }))}
-                      className={`flex-1 py-2.5 rounded-lg items-center ${caja}`}
-                    >
-                      <Texto className={`text-sm font-medium ${color}`}>
-                        {t === 'expense' ? '− Gasto' : '+ Ingreso'}
-                      </Texto>
-                    </Pressable>
-                  );
-                })}
+            {!traspasoEnEdicion ? (
+              <View className="gap-1.5">
+                <Texto className="text-xs text-tinta-2 font-medium leading-6">Tipo</Texto>
+                <View className="flex-row gap-2">
+                  {(['expense', 'income', 'traspaso'] as const).map(t => {
+                    const activo = form.type === t;
+                    const caja = !activo ? 'bg-hundido border-2 border-transparent'
+                      : t === 'expense' ? 'bg-peligro/20 border-2 border-peligro'
+                      : t === 'income' ? 'bg-acento/20 border-2 border-acento'
+                      : 'bg-info/20 border-2 border-info';
+                    const color = !activo ? 'text-tinta-2'
+                      : t === 'expense' ? 'text-peligro' : t === 'income' ? 'text-acento' : 'text-info';
+                    return (
+                      <Pressable
+                        key={t}
+                        onPress={() => cambiarTipo(t)}
+                        className={`flex-1 py-2.5 rounded-lg items-center ${caja}`}
+                      >
+                        <Texto className={`text-sm font-medium ${color}`}>
+                          {t === 'expense' ? '− Gasto' : t === 'income' ? '+ Ingreso' : TRASPASO.boton}
+                        </Texto>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                {esTraspaso ? (
+                  <Texto className="text-xs text-tinta-2 pt-1">
+                    {editando ? TRASPASO.reemplaza : TRASPASO.explica}
+                  </Texto>
+                ) : null}
               </View>
-            </View>
+            ) : null}
+
+            {/* Las dos puntas */}
+            {esTraspaso ? (
+              <View className="gap-3">
+                {([['from_card_id', TRASPASO.saleDe], ['to_card_id', TRASPASO.entraA]] as const).map(([campo, etiqueta]) => (
+                  <View key={campo} className="gap-1.5">
+                    <Texto className="text-xs text-tinta-2 font-medium leading-6">{etiqueta} *</Texto>
+                    <Selector
+                      titulo={etiqueta}
+                      value={form[campo]}
+                      onChange={v => setForm(p => ({ ...p, [campo]: v }))}
+                      placeholder={TRASPASO.elegir}
+                      opciones={opcionesDe(cuentasDeTraspaso(cards, form[campo]), TRASPASO.elegir)}
+                    />
+                  </View>
+                ))}
+              </View>
+            ) : null}
 
             <View className="gap-1.5">
               <Texto className="text-xs text-tinta-2 font-medium leading-6">Monto *</Texto>
@@ -284,6 +384,7 @@ export default function ModalDeMovimiento({
 
             {/* Categoría: cerrada por defecto. La grilla se lleva media pantalla
                 y empuja fecha, descripción y medio de pago fuera de la vista. */}
+            {!esTraspaso ? (
             <View className="gap-1.5">
               <Texto className="text-xs text-tinta-2 font-medium leading-6">Categoría *</Texto>
               <Pressable
@@ -293,9 +394,9 @@ export default function ModalDeMovimiento({
                 {elegida
                   ? <IconoDeCategoria icon={elegida.icon} color={elegida.color} type={elegida.type} size="sm" />
                   : porAsignar
-                    ? <IconoDeCategoria {...DIBUJO_POR_ASIGNAR} type={form.type} size="sm" />
+                    ? <IconoDeCategoria {...DIBUJO_POR_ASIGNAR} type={tipo} size="sm" />
                     : form.category
-                      ? <IconoDeCategoria {...dibujoDe(form.category, form.type)} type={form.type} size="sm" />
+                      ? <IconoDeCategoria {...dibujoDe(form.category, tipo)} type={tipo} size="sm" />
                       : <View className="w-8 h-8" />}
                 <Texto className={`flex-1 text-sm ${form.category ? 'text-tinta' : 'text-tinta-2'}`} numberOfLines={1}>
                   {form.category || 'Seleccionar categoría'}
@@ -320,7 +421,7 @@ export default function ModalDeMovimiento({
                         porAsignar ? 'bg-hundido' : ''
                       }`}
                     >
-                      <IconoDeCategoria {...DIBUJO_POR_ASIGNAR} type={form.type} size="sm" />
+                      <IconoDeCategoria {...DIBUJO_POR_ASIGNAR} type={tipo} size="sm" />
                       <Texto className={`text-2xs leading-tight text-center px-0.5 ${
                         porAsignar ? 'text-tinta font-medium' : 'text-tinta'
                       }`} numberOfLines={2}>
@@ -370,7 +471,7 @@ export default function ModalDeMovimiento({
 
               {creandoCategoria ? (
                 <NuevaCategoria
-                  type={form.type}
+                  type={tipo}
                   ledgerId={form.ledger_id}
                   onCreada={async nombre => {
                     await refrescarCategorias();
@@ -385,7 +486,7 @@ export default function ModalDeMovimiento({
                   lo mismo que dejar el formulario a medias. */}
               {porAsignar && !categoriasAbiertas ? (
                 <Texto className="text-xs text-tinta-2 pt-1">
-                  {form.type === 'expense' ? 'Se descuenta del saldo igual' : 'Se suma al saldo igual'}, y
+                  {tipo === 'expense' ? 'Se descuenta del saldo igual' : 'Se suma al saldo igual'}, y
                   queda en la lista de por asignar hasta que lo edites y le pongas la categoría.
                 </Texto>
               ) : null}
@@ -428,50 +529,63 @@ export default function ModalDeMovimiento({
                 </Texto>
               ) : null}
             </View>
+            ) : null}
 
             {/* Descripción: opcional. Muchos gastos no tienen nada que agregarle
                 al nombre de la categoría. */}
             <View className="gap-1.5">
-              <Texto className="text-xs text-tinta-2 font-medium leading-6">Descripción</Texto>
+              <Texto className="text-xs text-tinta-2 font-medium leading-6">{esTraspaso ? TRASPASO.nota : 'Descripción'}</Texto>
               <TextInput
                 value={form.description}
                 onChangeText={v => setForm(p => ({ ...p, description: v }))}
-                placeholder={form.category ? `Opcional — se anota como "${form.category}"` : 'Opcional'}
+                placeholder={form.category && !esTraspaso ? `Opcional — se anota como "${form.category}"` : 'Opcional'}
                 className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5 text-sm text-tinta placeholder:text-tinta-3 focus:border-tinta-3"
                 style={{ fontFamily: 'Inter_400Regular' }}
               />
             </View>
 
-            <View className="gap-1.5">
-              <Texto className="text-xs text-tinta-2 font-medium leading-6">Fecha *</Texto>
-              <CampoDeFecha
-                value={form.date}
-                onChange={v => setForm(p => ({ ...p, date: v }))}
-                className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5"
-              />
+            {/* La hora es opcional y casi nunca hace falta: sirve para el día en
+                que se mira el saldo del banco, donde importa si el gasto fue
+                antes o después. */}
+            <View className="flex-row gap-3">
+              <View className="flex-1 gap-1.5">
+                <Texto className="text-xs text-tinta-2 font-medium leading-6">Fecha *</Texto>
+                <CampoDeFecha
+                  value={form.date}
+                  // Si cambia el día, la hora que traía (la del aviso del banco, la
+                  // de antes) ya no es la de este movimiento.
+                  onChange={v => setForm(p => ({ ...p, date: v, hora: '' }))}
+                  className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5"
+                />
+              </View>
+              <View className="flex-1 gap-1.5">
+                <Texto className="text-xs text-tinta-2 font-medium leading-6">{MEDIO.hora}</Texto>
+                <CampoDeHora
+                  value={form.hora}
+                  onChange={v => setForm(p => ({ ...p, hora: v }))}
+                  className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5"
+                />
+              </View>
             </View>
 
-            {/* Con qué se pagó. Opcional, y solo en gastos: un ingreso no se paga
-                con nada, y el gasto por tarjeta sale de `spent_by_card`, que
-                cuenta únicamente gastos. */}
-            {form.type === 'expense' && cards.length > 0 ? (
+            {/* Con qué se pagó, o a dónde entró: es lo que mueve el saldo de cada
+                cuenta. No es obligatorio, pero cuando ya se lleva el cuadre se
+                avisa qué pasa si se deja vacío. */}
+            {!esTraspaso && cards.length > 0 ? (
               <View className="gap-1.5">
-                <Texto className="text-xs text-tinta-2 font-medium leading-6">Pagado con</Texto>
+                <Texto className="text-xs text-tinta-2 font-medium leading-6">
+                  {tipo === 'expense' ? MEDIO.deGasto : MEDIO.deIngreso}
+                </Texto>
                 <Selector
-                  titulo="Pagado con"
+                  titulo={tipo === 'expense' ? MEDIO.deGasto : MEDIO.deIngreso}
                   value={form.card_id}
                   onChange={v => setForm(p => ({ ...p, card_id: v }))}
-                  placeholder="Sin especificar"
-                  opciones={[
-                    { valor: '', etiqueta: 'Sin especificar' },
-                    ...CARD_GROUPS.flatMap(({ titulo, kinds }) =>
-                      cards.filter(c => kinds.includes(c.kind)).map(c => ({
-                        valor: c.id,
-                        etiqueta: `${c.name}${c.last4 ? ` ···· ${c.last4}` : ''}`,
-                        grupo: titulo,
-                      }))),
-                  ]}
+                  placeholder={MEDIO.sinDecir}
+                  opciones={opcionesDe(cards, MEDIO.sinDecir)}
                 />
+                {!form.card_id && pideCuenta(cards, form.date) ? (
+                  <Texto className="text-xs text-aviso">{avisoSinCuenta(tipo)}</Texto>
+                ) : null}
               </View>
             ) : null}
 
@@ -489,8 +603,8 @@ export default function ModalDeMovimiento({
               </Pressable>
               <Pressable
                 onPress={guardar}
-                disabled={guardando || ledgers.length === 0}
-                style={guardando || ledgers.length === 0 ? { opacity: 0.5 } : undefined}
+                disabled={bloqueado}
+                style={bloqueado ? { opacity: 0.5 } : undefined}
                 className="flex-1 py-2.5 bg-primario active:bg-primario/85 rounded-lg flex-row items-center justify-center gap-2"
               >
                 {guardando ? <ActivityIndicator size="small" color={paleta.sobrePrimario} /> : null}

@@ -29,6 +29,7 @@ import type { LedgerColor, NuevaCard, TransactionType } from './types';
 import { COLORES_DE_CUENTA } from './cuentas-campos';
 import { leerCamposDeCiclo } from './tarjetas-campos';
 import { diasEntre } from './tarjetas';
+import { esUuid } from './uuid';
 
 /** El mismo tope que la función SQL. Un estado mensual real anda por las 70. */
 export const MAX_LINEAS_POR_PEDIDO = 1000;
@@ -57,7 +58,6 @@ const CLASES: ClaseDeLinea[] = [
 const PARA_DEBITO: DecisionDePedido[] = ['expense', 'card_payment', 'linked', 'skipped', 'pending'];
 const PARA_CREDITO: DecisionDePedido[] = ['income', 'netted', 'linked', 'skipped', 'pending'];
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const BANCO = /^[a-z_]{2,20}$/;
 const ULTIMOS4 = /^\d{4}$/;
@@ -71,7 +71,7 @@ type Resultado<T> = { ok: true } & T | { ok: false; error: string };
 const esObjeto = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-export const esUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
+export { esUuid };
 
 /** Un entero que JavaScript representa exacto: un saldo en centavos lo es siempre. */
 const esEntero = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);

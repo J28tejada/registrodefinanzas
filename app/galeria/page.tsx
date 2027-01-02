@@ -10,8 +10,9 @@ import BankStatementSummary from '@/components/BankStatementSummary';
 import BankStatementReview from '@/components/BankStatementReview';
 import BankStatementLineSheet from '@/components/BankStatementLineSheet';
 import { PanelDePase } from '@/components/MoveToLedgerSheet';
+import AccountCheck from '@/components/AccountCheck';
 import {
-  CATEGORIAS_DEL_EXTRACTO, DIAS_PARA_PAGAR, ESTADOS_DE_CUENTA, EXTRACTO_HOJA, EXTRACTO_RESUMEN, EXTRACTO_SECCIONES,
+  CATEGORIAS_DEL_EXTRACTO, CUADRE_DE_CUENTAS, DIAS_PARA_PAGAR, ESTADOS_DE_CUENTA, EXTRACTO_HOJA, EXTRACTO_RESUMEN, EXTRACTO_SECCIONES,
   ICONOS, MOVIMIENTOS, MOVIMIENTOS_ANCHO, MOVIMIENTOS_ELIGIENDO, PASE_HOJA, PIEZAS, PRESUPUESTOS, RESUMENES,
 } from '@/lib/galeria';
 import { makeFormatters } from '@/lib/format';
@@ -120,6 +121,12 @@ export default function GaleriaPage() {
             pasando={false} error="" onDestino={nada} onElegir={nada} onPasar={nada} onCerrar={nada} enLinea
           />
         </Pieza>
+
+        {CUADRE_DE_CUENTAS.map(p => (
+          <Pieza key={p.id} id={p.id} titulo={p.titulo} ancho={p.ancho}>
+            <AccountCheck cuenta={p.cuenta} onPista={nada} onAnotarDiferencia={nada} />
+          </Pieza>
+        ))}
 
         {ICONOS.map(p => (
           <Pieza key={p.id} id={p.id} titulo={p.titulo} ancho={p.ancho}>

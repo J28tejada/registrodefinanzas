@@ -13,7 +13,7 @@
 ## Las dos apps
 
 La web (Next.js, raíz) y la del teléfono (Expo, `mobile/`) tienen que verse
-igual. Las mismas 24 pantallas.
+igual. Las mismas 25 pantallas.
 
 - Todo `lib/` es compartido. En el teléfono se importa como `@compartido/…`.
   Nada de `lib/` puede importar de Next.
@@ -166,6 +166,37 @@ saldos, mes y presupuestos se calculan de `transactions`, y las políticas de la
 - El movimiento conserva su id, así que el aviso del correo sigue enlazado y no
   se anota de nuevo. Por eso mismo `cuentaDelCorreo` mira la mayoría de los
   últimos avisos y no el último: pasar uno no puede mover los que vienen.
+
+## El cuadre: el saldo del banco contra el de la app
+
+Dos cosas se llaman «cuenta» y no son lo mismo: los **libros** (`ledgers`:
+Personal, un negocio) y las **cuentas de banco** de la Billetera (`cards`). El
+cuadre es de las segundas, y su saldo suma lo de todos los libros: del banco sale
+la misma plata la haya gastado quien la haya gastado.
+
+- El saldo sale de un lugar solo, la función `saldos_de_cuentas` de la 0030,
+  sobre la vista `movimientos_de_cuentas`. Billetera, detalle y cuadre la leen; no
+  sumar movimientos en otro lado.
+- Empieza en el **saldo inicial** (`opening_balance` + `opening_date` +
+  `opening_time`). Lo anterior ya está adentro de ese monto. Sin fecha, la cuenta
+  no tiene saldo, y eso se dice: no se muestra un cero.
+- Lo que no tiene hora cuenta en los dos bordes del día. En una de crédito lo que
+  se compara es la deuda, con los signos al revés.
+- Una **débito** no tiene saldo: gasta el de su cuenta (`account_id`). Sin unir
+  cuenta como «no dice de dónde salió», igual que «Transferencia».
+- Un **traspaso** es plata entre cuentas propias (retiro, depósito, pago de la
+  tarjeta). No es gasto ni ingreso y no va en `transactions`. Se escribe solo con
+  la función `anotar_traspaso`, que en un paso reemplaza el gasto que había,
+  confirma el aviso y, si va a una de crédito, lo guarda como pago. Decir
+  «traspaso» y no «pasar», que es mover entre libros.
+- Un retiro es traspaso solo si el efectivo tiene saldo inicial. Quien no lleva
+  la cuenta de su efectivo lo sigue viendo como gasto.
+- Un movimiento sin cuenta, ya llevando el cuadre, se señala en las listas, en el
+  formulario y en el cuadre, y el chat lo pregunta antes de anotarlo
+  (`lib/chat/medios.ts`). Nunca se adivina: una cuenta inventada descuadra dos.
+- Las pistas de por qué no da (`explicar` en `lib/cuadre.ts`) no cambian nada:
+  tocarlas abre el formulario. Borrar un cuadre no toca movimientos.
+- Importar un estado de cuenta todavía no conoce los traspasos.
 
 ## Las notificaciones push
 

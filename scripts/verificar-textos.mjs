@@ -61,6 +61,12 @@ const PARES = [
   // Pasar movimientos a otra cuenta. Todo lo que dice sale de
   // lib/pasar-de-cuenta.ts; esto atrapa lo que se escriba suelto en una sola.
   ['components/MoveToLedgerSheet.tsx', 'mobile/componentes/HojaDePase.tsx'],
+  // El cuadre de las cuentas de banco. Lo que dice sale de lib/cuadre-textos.ts;
+  // esto atrapa lo que se escriba suelto en una sola.
+  ['app/cuadre/page.tsx', 'mobile/app/cuadre.tsx'],
+  ['components/AccountCheck.tsx', 'mobile/componentes/CuentaDelCuadre.tsx'],
+  ['components/BalancesForm.tsx', 'mobile/componentes/FormularioDeSaldos.tsx'],
+  ['components/TransferList.tsx', 'mobile/componentes/ListaDeTraspasos.tsx'],
 ];
 
 /**
@@ -180,6 +186,8 @@ function textosDe(ruta) {
       // todos.
       for (const arg of nodo.arguments ?? []) {
         (function hondo(n) {
+          // `style: 'destructive'` es cómo se pinta el botón del cartel, no lo que dice.
+          if (ts.isPropertyAssignment(n) && n.name.getText(fuente) === 'style') return;
           if (esLiteral(n)) { guardar(literal(n)); return; }
           n.forEachChild(hondo);
         })(arg);

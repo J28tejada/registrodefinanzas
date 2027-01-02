@@ -4,11 +4,15 @@
  * Nada de lo que hay acá pasa por el modelo: la respuesta del usuario se
  * clasifica en código y el payload guardado se aplica tal cual se propuso.
  */
-import { buscarCardPorTexto, createTransaction, getBudgetProgress } from '@/lib/db';
+import { anotarTraspaso, buscarCardPorTexto, createTransaction, getBudgetProgress } from '@/lib/db';
+import { leerTraspaso } from '@/lib/cuadre-campos';
 import { limitesDelMes } from '@/lib/format';
 import { cerrarPendiente } from './db';
 import { fechaCorta } from './config';
-import { Contexto, MovimientoPropuesto, PendingAction, tipoToTransactionType } from './types';
+import { necesitaMedio, preguntarMedio } from './medios';
+import {
+  Contexto, MovimientoPropuesto, PendingAction, PendingPayload, TraspasoPropuesto, tipoToTransactionType,
+} from './types';
 
 // ─── Clasificación de respuestas ──────────────────────────────────────────────
 
@@ -211,13 +215,30 @@ function describirMovimiento(m: MovimientoPropuesto, ctx: Contexto): string {
     linea = `${clase} de ${money(m.monto)} en ${m.descripcion}`;
   }
 
-  const meta = [m.categoria, fechaCorta(m.fecha), m.metodo_pago].filter(Boolean).join(', ');
+  const meta = [m.categoria, fechaCorta(m.fecha), m.medio?.nombre ?? m.metodo_pago].filter(Boolean).join(', ');
   return `${linea} (${meta})`;
 }
 
-/** El texto que ve el modelo y que se le transmite al usuario. */
-export function resumirMovimientos(movs: MovimientoPropuesto[], ctx: Contexto): string {
-  const lineas = movs.map(m => describirMovimiento(m, ctx));
+function describirTraspaso(t: TraspasoPropuesto, ctx: Contexto): string {
+  const nota = t.nota ? `, ${t.nota}` : '';
+  return `traspaso de ${ctx.fmt.money(t.monto)} de ${t.de.nombre} a ${t.a.nombre} (${fechaCorta(t.fecha)}${nota})`;
+}
+
+/** ¿El resumen termina en una pregunta que no se contesta con un "sí"? */
+export function faltaPreguntar(payload: PendingPayload): boolean {
+  return necesitaAgrupacion(payload.movimientos) || necesitaMedio(payload.movimientos);
+}
+
+/**
+ * El texto que ve el modelo y que se le transmite al usuario. Con una pregunta
+ * por vez: primero si van juntos o separados, después de qué cuenta.
+ */
+export function resumirPendiente(payload: PendingPayload, ctx: Contexto): string {
+  const movs = payload.movimientos;
+  const lineas = [
+    ...movs.map(m => describirMovimiento(m, ctx)),
+    ...(payload.traspasos ?? []).map(t => describirTraspaso(t, ctx)),
+  ];
   const base = lineas.length === 1 ? lineas[0] : lineas.map(l => `• ${l}`).join('\n');
 
   const pendienteAgrupar = movs.find(m => m.cantidad > 1 && m.agrupar === null);
@@ -225,6 +246,7 @@ export function resumirMovimientos(movs: MovimientoPropuesto[], ctx: Contexto): 
     const { cantidad, monto } = pendienteAgrupar;
     return `${base}\n¿Lo anoto como ${cantidad} registros de ${ctx.fmt.money(monto)} o uno solo de ${ctx.fmt.money(monto * cantidad)}? (separados / juntos)`;
   }
+  if (necesitaMedio(movs)) return `${base}\n${preguntarMedio(movs, ctx.cards)}`;
   return base;
 }
 
@@ -246,10 +268,10 @@ export async function aplicar(pendiente: PendingAction, ctx: Contexto): Promise<
     const monto = agrupar ? m.monto * m.cantidad : m.monto;
     const descripcion = agrupar && m.cantidad > 1 ? `${m.descripcion} (×${m.cantidad})` : m.descripcion;
 
-    // El agente escribe el medio de pago como texto libre; si coincide con
-    // alguna tarjeta cargada, el movimiento queda enlazado y suma al gasto por
-    // tarjeta. Se resuelve una vez por movimiento, no por repetición.
-    const tarjeta = await buscarCardPorTexto(ctx.db, m.metodo_pago);
+    // La cuenta ya viene elegida si la dijo. Si no, queda el texto libre del
+    // modelo: si coincide con algún medio cargado el movimiento queda enlazado.
+    // Se resuelve una vez por movimiento, no por repetición.
+    const tarjeta = m.medio ? null : await buscarCardPorTexto(ctx.db, m.metodo_pago);
 
     for (let i = 0; i < veces; i++) {
       await createTransaction(ctx.db, {
@@ -262,25 +284,40 @@ export async function aplicar(pendiente: PendingAction, ctx: Contexto): Promise<
         date: m.fecha,
         source: ctx.link.channel === 'telegram' ? 'telegram' : 'whatsapp',
         receipt_url: m.receipt_url ?? null,
-        payment_method: m.metodo_pago ?? null,
-        card_id: tarjeta?.id ?? null,
+        payment_method: m.medio?.nombre ?? m.metodo_pago ?? null,
+        card_id: m.medio?.id ?? tarjeta?.id ?? null,
       });
     }
 
     if (m.tipo === 'gasto') categoriasTocadas.add(m.categoria);
 
     const signo = m.tipo === 'gasto' ? '−' : '+';
-    const detalle = `${signo}${ctx.fmt.money(monto)} · ${descripcion} · ${m.categoria} · ${fechaCorta(m.fecha)}`;
+    const medio = m.medio ? ` · ${m.medio.nombre}` : '';
+    const detalle = `${signo}${ctx.fmt.money(monto)} · ${descripcion} · ${m.categoria} · ${fechaCorta(m.fecha)}${medio}`;
     lineas.push(veces > 1 ? `${veces} × ${detalle}` : detalle);
   }
 
+  const fallidos: string[] = [];
+  for (const t of pendiente.payload.traspasos ?? []) {
+    const leido = leerTraspaso({
+      from_card_id: t.de.id, to_card_id: t.a.id, amount: t.monto, date: t.fecha, notes: t.nota, source: 'ai',
+    });
+    const r = leido.ok ? await anotarTraspaso(ctx.db, leido.pedido) : leido;
+    if (r.ok) lineas.push(`⇄ ${ctx.fmt.money(t.monto)} · ${t.de.nombre} a ${t.a.nombre} · ${fechaCorta(t.fecha)}`);
+    else fallidos.push(`No pude anotar el traspaso de ${ctx.fmt.money(t.monto)}: ${r.error}`);
+  }
+
   await cerrarPendiente(ctx.db.supabase, pendiente.id, 'confirmed');
+  if (lineas.length === 0) return fallidos.join('\n');
 
   // El handler no deja llegar acá sin cuenta: pregunta cuál antes de aplicar.
   const destino = ctx.ledger?.name ?? 'tu cuenta';
   const aviso = await avisoDePresupuesto(ctx, [...categoriasTocadas]);
+  // Un traspaso no es de ningún libro: mueve cuentas de banco y no se guarda "en" ninguno.
+  const donde = movs.length > 0 ? `\nGuardado en: ${destino}` : '';
+  const problemas = fallidos.length > 0 ? `\n\n⚠️ ${fallidos.join('\n⚠️ ')}` : '';
 
-  return `Listo ✅\n${lineas.map(l => `• ${l}`).join('\n')}\nGuardado en: ${destino}${aviso}`;
+  return `Listo ✅\n${lineas.map(l => `• ${l}`).join('\n')}${donde}${problemas}${aviso}`;
 }
 
 /**

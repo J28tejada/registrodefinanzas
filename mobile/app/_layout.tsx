@@ -1,6 +1,6 @@
 import '../global.css';
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import { DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -17,6 +17,7 @@ import { ProveedorDeCategorias } from '../componentes/ContextoDeCategorias';
 import ModalDeMovimiento from '../componentes/ModalDeMovimiento';
 import SelectorDeCuenta from '../componentes/SelectorDeCuenta';
 import Estructura from '../componentes/Estructura';
+import { TRASPASO } from '@compartido/cuadre-textos';
 
 // Que la pantalla de arranque no se vaya antes de tener la tipografía: si se
 // fuera, la app se dibujaría un instante con la fuente del sistema y saltaría
@@ -82,7 +83,7 @@ export default function RaizDelLayout() {
  */
 function ModalGlobalDeMovimiento() {
   const {
-    globalAddOpen, setGlobalAddOpen, movimientoEnEdicion, tipoNuevo, borradorNuevo, avisarNuevoGuardado,
+    globalAddOpen, setGlobalAddOpen, movimientoEnEdicion, traspasoEnEdicion, tipoNuevo, borradorNuevo, avisarNuevoGuardado,
     notifyTransactionSaved, refreshLedgers,
   } = useCuenta();
   if (!globalAddOpen) return null;
@@ -90,8 +91,13 @@ function ModalGlobalDeMovimiento() {
     <ModalDeMovimiento
       visible={globalAddOpen}
       onClose={() => setGlobalAddOpen(false)}
-      onGuardado={tx => { notifyTransactionSaved(); refreshLedgers(); if (tx) avisarNuevoGuardado(tx); }}
+      onGuardado={(tx, traspaso) => {
+        notifyTransactionSaved(); refreshLedgers(); avisarNuevoGuardado(tx ?? null);
+        // Un gasto que pasó a traspaso sale de la lista: sin decirlo, parece borrado.
+        if (traspaso && movimientoEnEdicion) Alert.alert(TRASPASO.nombre, TRASPASO.guardado);
+      }}
       editando={movimientoEnEdicion}
+      traspasoEnEdicion={traspasoEnEdicion}
       tipoInicial={tipoNuevo}
       borradorInicial={borradorNuevo}
     />

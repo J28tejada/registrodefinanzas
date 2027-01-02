@@ -1,4 +1,5 @@
 import { NuevaCard } from './types';
+import { esUuid } from './uuid';
 
 /**
  * Valida los campos del ciclo y del cupo, compartidos por el alta y la edición.
@@ -10,7 +11,11 @@ import { NuevaCard } from './types';
  * pase el teléfono va a dejar guardar un día de corte 32.
  */
 export type CamposDeCiclo = Partial<Pick<NuevaCard,
-  'credit_limit' | 'statement_day' | 'due_day' | 'opening_balance' | 'opening_date' | 'alerts'>>;
+  'credit_limit' | 'statement_day' | 'due_day' | 'opening_balance' | 'opening_date' | 'opening_time'
+  | 'account_id' | 'alerts'>>;
+
+/** 'HH:MM' de 24 horas, que es como viaja una hora en toda la app. */
+export const ES_HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function leerCamposDeCiclo(
   b: Record<string, unknown>,
@@ -62,6 +67,24 @@ export function leerCamposDeCiclo(
     } else {
       campos.opening_date = String(b.opening_date);
     }
+  }
+
+  if (b.opening_time !== undefined) {
+    if (b.opening_time === null || b.opening_time === '') {
+      campos.opening_time = null;
+    } else if (!ES_HORA.test(String(b.opening_time))) {
+      return { ok: false, error: 'La hora del saldo inicial es inválida.' };
+    } else {
+      campos.opening_time = String(b.opening_time);
+    }
+  }
+
+  // De quién es esa cuenta y que sea de banco lo mira la base de la app
+  // (`lib/db.ts`): acá no hay con qué saberlo.
+  if (b.account_id !== undefined) {
+    if (b.account_id === null || b.account_id === '') campos.account_id = null;
+    else if (!esUuid(b.account_id)) return { ok: false, error: 'Esa cuenta no existe.' };
+    else campos.account_id = b.account_id;
   }
 
   if (b.alerts !== undefined) campos.alerts = Boolean(b.alerts);

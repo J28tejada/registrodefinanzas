@@ -15,13 +15,17 @@ import {
   SchemaType,
 } from '@google/generative-ai';
 import { getAllTransactions, getBudgetProgress, getCategories, getSummary } from '@/lib/db';
-import { TransactionScope } from '@/lib/types';
+import { Card } from '@/lib/types';
+import { nombreConDigitos } from '@/lib/cuadre';
 import { fechaValida, limitesDelMes } from '@/lib/format';
 import { POR_ASIGNAR } from '@/lib/por-asignar';
 import { MODEL, geminiApiKey } from './config';
 import { actualizarPendiente, crearPendiente, recentMessages } from './db';
-import { resumirMovimientos } from './pending';
-import { Contexto, MovimientoPropuesto } from './types';
+import { faltaPreguntar, resumirPendiente } from './pending';
+import {
+  comoMedio, cuentasParaTraspasar, elegirMedio, llevaElEfectivo, medioPropuesto, mediosParaElegir,
+} from './medios';
+import { Contexto, MovimientoPropuesto, PendingPayload, TraspasoPropuesto } from './types';
 
 const MAX_VUELTAS = 3;
 const MAX_CANTIDAD = 100;
@@ -52,7 +56,8 @@ REGLAS
 4. Fechas relativas ("ayer", "el viernes"): resolvelas con la fecha de arriba.
 5. Si pregunta dónde anotás, de quién son los datos o si son los suyos: contale que anotás en la cuenta activa de arriba, que es suya, y que todo lo que consultás sale de sus propios movimientos. Nadie más los ve salvo a quien haya invitado a esa cuenta. Es una pregunta legítima: respondela derecho, sin evasivas.
 6. Si preguntan quién cargó o pagó algo, mirá con "consultar": los movimientos vienen con el nombre de quien los anotó entre corchetes, y los que no lo traen son de quien te está escribiendo. Nunca lo adivines.
-7. Respondé en español, cálido, 1-2 frases máximo. Sin tecnicismos ni IDs.`;
+7. De qué cuenta salió o a cuál entró: pasalo en "cuenta" solo si el usuario lo dijo. Si no lo dijo, dejalo vacío sin inventarlo: el sistema se lo pregunta.
+8. Respondé en español, cálido, 1-2 frases máximo. Sin tecnicismos ni IDs.`;
 }
 
 // ─── Herramientas ─────────────────────────────────────────────────────────────
@@ -62,14 +67,18 @@ REGLAS
  * cafés de 150 son 450 o tres de 150, lo inventa. Esa pregunta va dentro de la
  * confirmación y la resuelve el código.
  */
-export function declaraciones(categorias: string[]): FunctionDeclaration[] {
+export function declaraciones(categorias: string[], cards: Card[] = []): FunctionDeclaration[] {
+  const medios = mediosParaElegir(cards);
+  const paraTraspasar = cuentasParaTraspasar(cards);
+  const retiroEsTraspaso = paraTraspasar.length > 0 && llevaElEfectivo(cards);
+
   // Gemini rechaza la petición entera ante un `enum` vacío, así que sin
   // categorías se declara como texto libre y `registrarMovimiento` explica qué
   // falta. Pasa con una cuenta a la que le borraron todas sus categorías.
   const categoria = categorias.length > 0
     ? {
         type: SchemaType.STRING, enum: categorias, format: 'enum',
-        description: `Categoría de la app. "${POR_ASIGNAR}" solo si el usuario no sabe a qué va, ej. un retiro del cajero`,
+        description: `Categoría de la app. "${POR_ASIGNAR}" solo si el usuario no sabe a qué va${retiroEsTraspaso ? '' : ', ej. un retiro del cajero'}`,
       } as const
     : { type: SchemaType.STRING, description: 'Categoría de la app' } as const;
 
@@ -86,6 +95,13 @@ export function declaraciones(categorias: string[]): FunctionDeclaration[] {
           categoria,
           fecha: { type: SchemaType.STRING, description: 'YYYY-MM-DD. Por defecto hoy' },
           metodo_pago: { type: SchemaType.STRING, description: 'efectivo, tarjeta, transferencia' },
+          // Igual que la categoría: un `enum` vacío tira abajo la petición entera.
+          ...(medios.length > 0 ? {
+            cuenta: {
+              type: SchemaType.STRING, enum: medios.map(nombreConDigitos), format: 'enum',
+              description: 'De qué cuenta, tarjeta o efectivo salió, o a cuál entró. SOLO si el usuario lo dijo',
+            } as const,
+          } : {}),
           cantidad: { type: SchemaType.NUMBER, description: 'Cuántas unidades, ej. 3 cafés. Por defecto 1' },
         },
         // Nada entra sin concepto: requerida en el esquema, el modelo la
@@ -93,6 +109,23 @@ export function declaraciones(categorias: string[]): FunctionDeclaration[] {
         required: ['tipo', 'monto', 'descripcion', 'categoria'],
       },
     },
+    ...(paraTraspasar.length > 0 ? [{
+      name: 'registrar_traspaso',
+      description: 'Propone anotar plata que pasa entre dos cuentas del propio usuario: '
+        + `${retiroEsTraspaso ? 'un retiro del cajero (entra al efectivo), ' : ''}un depósito de su efectivo, el pago de su tarjeta de crédito, `
+        + 'una transferencia a otra cuenta suya. No es gasto ni ingreso. No lo guarda: el usuario lo confirma después.',
+      parameters: {
+        type: SchemaType.OBJECT,
+        properties: {
+          monto: { type: SchemaType.NUMBER, description: 'Monto' },
+          sale_de: { type: SchemaType.STRING, description: `De dónde sale, si lo dijo. Una de: ${[...new Set([...paraTraspasar, ...medios])].map(nombreConDigitos).join('; ')}` },
+          entra_a: { type: SchemaType.STRING, description: `A dónde entra, si lo dijo. Una de: ${paraTraspasar.map(nombreConDigitos).join('; ')}` },
+          fecha: { type: SchemaType.STRING, description: 'YYYY-MM-DD. Por defecto hoy' },
+          nota: { type: SchemaType.STRING, description: 'Opcional, ej. "Retiro del cajero"' },
+        },
+        required: ['monto'],
+      },
+    } satisfies FunctionDeclaration] : []),
     {
       name: 'consultar',
       description: 'Consulta los movimientos ya registrados del usuario.',
@@ -128,8 +161,8 @@ interface Turno {
   ctx: Contexto;
   /** Comprobante de la foto que originó este turno, si hubo. */
   receiptUrl: string | null;
-  /** Movimientos propuestos en este turno. */
-  borradores: MovimientoPropuesto[];
+  /** Lo propuesto en este turno. */
+  propuesta: Required<PendingPayload>;
   /** Id de la pendiente creada en este turno, para ir agregándole movimientos. */
   pendienteId: string | null;
   resumen: string;
@@ -183,26 +216,66 @@ async function registrarMovimiento(args: Record<string, unknown>, turno: Turno):
     ? Math.min(Math.floor(cantidadCruda), MAX_CANTIDAD)
     : 1;
 
+  const fecha = fechaValida(args.fecha, ctx.fmt.today());
+  const metodo_pago = typeof args.metodo_pago === 'string' && args.metodo_pago.trim() ? args.metodo_pago.trim() : null;
   const movimiento: MovimientoPropuesto = {
     tipo,
     monto,
     descripcion,
     categoria,
-    fecha: fechaValida(args.fecha, ctx.fmt.today()),
-    metodo_pago: typeof args.metodo_pago === 'string' && args.metodo_pago.trim() ? args.metodo_pago.trim() : null,
+    fecha,
+    metodo_pago,
+    ...medioPropuesto(args.cuenta, metodo_pago, fecha, ctx.cards),
     cantidad,
     // Lo decide el usuario, no el modelo.
     agrupar: cantidad > 1 ? null : true,
     receipt_url: turno.receiptUrl,
   };
 
-  turno.borradores.push(movimiento);
-  turno.resumen = resumirMovimientos(turno.borradores, ctx);
+  turno.propuesta.movimientos.push(movimiento);
+  return proponer(turno);
+}
+
+/**
+ * Plata entre dos cuentas propias. Las dos puntas las tiene que haber dicho el
+ * usuario: con una adivinada se descuadran dos cuentas de una vez.
+ */
+async function registrarTraspaso(args: Record<string, unknown>, turno: Turno): Promise<string> {
+  const { ctx } = turno;
+  const monto = Number(args.monto);
+  if (!Number.isFinite(monto) || monto <= 0) {
+    return 'ERROR: falta el monto o no es un número positivo. Preguntáselo al usuario.';
+  }
+
+  const cuentas = cuentasParaTraspasar(ctx.cards);
+  const todas = [...new Set([...cuentas, ...mediosParaElegir(ctx.cards)])];
+  const buscar = (v: unknown, entre: Card[]) =>
+    (typeof v === 'string' ? entre.find(c => nombreConDigitos(c) === v) ?? elegirMedio(v, entre) : null);
+  const de = buscar(args.sale_de, todas);
+  const a = buscar(args.entra_a, cuentas);
+  const opciones = cuentas.map(nombreConDigitos).join(', ');
+  if (!de) return `ERROR: falta de qué cuenta sale. Preguntáselo al usuario, no lo inventes. Las suyas: ${opciones}.`;
+  if (!a) return `ERROR: falta a qué cuenta entra. Preguntáselo al usuario, no lo inventes. Las suyas: ${opciones}.`;
+  if (de.id === a.id) return 'ERROR: sale y entra a la misma cuenta. Preguntale al usuario entre cuáles fue.';
+
+  const traspaso: TraspasoPropuesto = {
+    de: comoMedio(de), a: comoMedio(a), monto,
+    fecha: fechaValida(args.fecha, ctx.fmt.today()),
+    nota: typeof args.nota === 'string' ? args.nota.trim() : '',
+  };
+  turno.propuesta.traspasos.push(traspaso);
+  return proponer(turno);
+}
+
+/** Deja lo propuesto esperando el "sí" y le dice al modelo qué transmitir. */
+async function proponer(turno: Turno): Promise<string> {
+  const { ctx } = turno;
+  turno.resumen = resumirPendiente(turno.propuesta, ctx);
 
   // Se persiste ya: si el modelo se cae a mitad de turno (cuota, timeout), el
   // "sí" posterior aplica igual la acción.
   if (turno.pendienteId) {
-    await actualizarPendiente(ctx.db.supabase, turno.pendienteId, { movimientos: turno.borradores }, turno.resumen);
+    await actualizarPendiente(ctx.db.supabase, turno.pendienteId, turno.propuesta, turno.resumen);
   } else {
     const p = await crearPendiente(
       ctx.db.supabase,
@@ -210,13 +283,16 @@ async function registrarMovimiento(args: Record<string, unknown>, turno: Turno):
       ctx.link.channel,
       ctx.link.external_id,
       'registrar_movimientos',
-      { movimientos: turno.borradores },
+      turno.propuesta,
       turno.resumen,
       ctx.participant,
     );
     turno.pendienteId = p.id;
   }
 
+  if (faltaPreguntar(turno.propuesta)) {
+    return `PENDIENTE: ${turno.resumen}\nTransmitile al usuario ese resumen con su pregunta y sus opciones tal cual, y nada más; no digas que quedó guardado.`;
+  }
   return `PENDIENTE: ${turno.resumen}\nPedile confirmación al usuario transmitiéndole ese resumen; no lo des por hecho ni digas que quedó guardado.`;
 }
 
@@ -375,7 +451,7 @@ export async function correrAgente(
   const turno: Turno = {
     ctx,
     receiptUrl,
-    borradores: [],
+    propuesta: { movimientos: [], traspasos: [] },
     pendienteId: null,
     resumen: '',
     // "Por asignar" va al final de cada lista, y solo si la lista ya tiene
@@ -391,7 +467,7 @@ export async function correrAgente(
   const model = genAI.getGenerativeModel({
     model: MODEL,
     systemInstruction: systemPrompt(ctx),
-    tools: [{ functionDeclarations: declaraciones([...turno.categorias.expense, ...turno.categorias.income]) }],
+    tools: [{ functionDeclarations: declaraciones([...turno.categorias.expense, ...turno.categorias.income], ctx.cards) }],
   });
 
   // El mensaje actual ya está en la bitácora: entra aparte, no en el historial.
@@ -410,6 +486,7 @@ export async function correrAgente(
         const args = (llamada.args ?? {}) as Record<string, unknown>;
         const salida =
           llamada.name === 'registrar_movimiento' ? await registrarMovimiento(args, turno)
+          : llamada.name === 'registrar_traspaso' ? await registrarTraspaso(args, turno)
           : llamada.name === 'consultar' ? await consultar(args, turno)
           : llamada.name === 'presupuesto' ? await presupuesto(args, turno)
           : `ERROR: no existe la herramienta "${llamada.name}".`;
@@ -429,7 +506,7 @@ export async function correrAgente(
     // vale más que un silencio: el usuario tiene que poder confirmar.
     if (!salida) {
       salida = turno.pendienteId
-        ? `${turno.resumen}\n¿Lo anoto?`
+        ? faltaPreguntar(turno.propuesta) ? turno.resumen : `${turno.resumen}\n¿Lo anoto?`
         : 'No entendí bien el mensaje. ¿Me lo repetís con el monto y en qué fue?';
     }
 

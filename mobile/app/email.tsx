@@ -20,7 +20,7 @@ import {
 import type { Card } from '@compartido/types';
 import type { Aprendido } from '@compartido/extractos/tipos';
 import type { TipoDeCorreo } from '@compartido/correos/leer';
-import { borradorDelCorreo, tipoDeMovimiento, type CorreoPorConfirmar } from '@compartido/correos/sugerir';
+import { borradorDelCorreo, tipoDeMovimiento, traspasoDelCorreo, type CorreoPorConfirmar } from '@compartido/correos/sugerir';
 import { leerCambioDeCorreo } from '@compartido/correos-campos';
 import { CORREO, metaDe, pistasDe, textoRevisado, tituloPorConfirmar } from '@compartido/correos/textos';
 import { useColores } from '../lib/colores';
@@ -146,7 +146,9 @@ export default function Correo() {
   const anotar = (c: CorreoPorConfirmar) => {
     const { tipo, borrador } = borradorDelCorreo(c, categorias, aprendido, cards);
     nuevoMovimiento(tipo, borrador, tx => {
-      marcar(c.id, { estado: 'anotado', transaction_id: tx.id }).catch(() => cargarCorreos());
+      // El traspaso confirma su aviso en el mismo paso en que se guarda.
+      if (tx) marcar(c.id, { estado: 'anotado', transaction_id: tx.id }).catch(() => cargarCorreos());
+      else { cargarCorreos().catch(() => {}); cargarEstado(); }
       refreshLedgers();
     });
   };
@@ -259,7 +261,7 @@ export default function Correo() {
               correos.map(c => {
                 const Icono = ICONO[c.tipo];
                 const entra = tipoDeMovimiento(c) === 'income';
-                const pistas = pistasDe(c, fmt.date);
+                const pistas = pistasDe(c, fmt.date, traspasoDelCorreo(c, cards) !== null);
                 return (
                   <View key={c.id} className="flex-row gap-3 px-4 py-3 border-t border-linea">
                     <View className="w-9 h-9 bg-hundido rounded-lg items-center justify-center">

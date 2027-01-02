@@ -1,10 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bell, Check, ChevronDown, Loader2, X } from 'lucide-react';
 import CardTimeline from './CardTimeline';
 import { useFormatters } from './SettingsContext';
 import { leerCamposDeCiclo } from '@/lib/tarjetas-campos';
+import { tieneSaldoPropio } from '@/lib/cuadre';
+import { SALDO_INICIAL } from '@/lib/cuadre-textos';
+import { useLedger } from './LedgerContext';
+import CardSelect from './CardSelect';
 import {
   Card, CardKind, CARD_GROUPS, CARD_KIND_LABEL, LedgerColor, LEDGER_COLOR_MAP,
   etiquetaUltimosDigitos, llevaSaldo,
@@ -25,13 +29,16 @@ interface Borrador {
   due_day: string;
   opening_balance: string;
   opening_date: string;
+  opening_time: string;
+  /** En una de débito, la cuenta de banco de la que sale. */
+  account_id: string;
   alerts: boolean;
 }
 
 const VACIO: Borrador = {
   name: '', kind: 'credit', last4: '', issuer: '', color: 'blue',
   credit_limit: '', statement_day: '', due_day: '',
-  opening_balance: '', opening_date: '', alerts: true,
+  opening_balance: '', opening_date: '', opening_time: '', account_id: '', alerts: true,
 };
 
 /** Texto a número, o null si quedó vacío. Vacío significa "sin configurar". */
@@ -77,10 +84,13 @@ export default function CardForm({
           credit_limit: card.credit_limit != null ? String(card.credit_limit) : '',
           statement_day: card.statement_day != null ? String(card.statement_day) : '',
           due_day: card.due_day != null ? String(card.due_day) : '',
-          // El saldo inicial en cero no se muestra: es el valor por defecto y
-          // llenarlo con un "0" hace parecer que se configuró algo.
-          opening_balance: card.opening_balance ? String(card.opening_balance) : '',
+          // El saldo inicial en cero no se muestra si no tiene fecha: es el
+          // valor por defecto, y llenarlo con un "0" hace parecer que se
+          // configuró algo. Con fecha sí: esa cuenta empezó en cero de verdad.
+          opening_balance: card.opening_balance || card.opening_date ? String(card.opening_balance) : '',
           opening_date: card.opening_date ?? '',
+          opening_time: card.opening_time ?? '',
+          account_id: card.account_id ?? '',
           alerts: card.alerts,
         }
       : VACIO,
@@ -89,6 +99,17 @@ export default function CardForm({
   const [error, setError] = useState('');
   const fmt = useFormatters();
   const ciclo = cicloDelBorrador(borrador);
+  const { refrescarInicio } = useLedger();
+  // Las cuentas de banco, para decir de cuál sale una débito.
+  const [cuentas, setCuentas] = useState<Card[]>([]);
+  const esDebito = borrador.kind === 'debit';
+  useEffect(() => {
+    if (!esDebito) return;
+    fetch('/api/cards')
+      .then(r => r.ok ? r.json() : { cards: [] })
+      .then((d: { cards?: Card[] }) => setCuentas((d.cards ?? []).filter(c => c.kind === 'checking' || c.kind === 'savings')))
+      .catch(() => setCuentas([]));
+  }, [esDebito]);
 
   const guardar = async () => {
     const name = borrador.name.trim();
@@ -100,6 +121,9 @@ export default function CardForm({
       // mandan en null para que no quede un día de corte colgado en una tarjeta
       // de débito.
       const deCredito = llevaSaldo(borrador);
+      // Con saldo propio (banco, efectivo, crédito) hay un punto de partida. Una
+      // de débito no tiene: su plata es la de su cuenta.
+      const conSaldo = tieneSaldoPropio(borrador);
       const res = await fetch(card ? `/api/cards/${card.id}` : '/api/cards', {
         method: card ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -112,13 +136,16 @@ export default function CardForm({
           credit_limit: deCredito ? oNulo(borrador.credit_limit) : null,
           statement_day: deCredito ? oNulo(borrador.statement_day) : null,
           due_day: deCredito ? oNulo(borrador.due_day) : null,
-          opening_balance: deCredito ? oNulo(borrador.opening_balance) ?? 0 : 0,
-          opening_date: deCredito ? borrador.opening_date || null : null,
+          opening_balance: conSaldo ? oNulo(borrador.opening_balance) ?? 0 : 0,
+          opening_date: conSaldo ? borrador.opening_date || null : null,
+          opening_time: conSaldo && borrador.opening_date ? borrador.opening_time || null : null,
+          account_id: borrador.kind === 'debit' ? borrador.account_id || null : null,
           alerts: deCredito ? borrador.alerts : true,
         }),
       });
       const datos = await res.json();
       if (!res.ok) { setError(datos.error ?? 'No se pudo guardar'); return; }
+      refrescarInicio();
       await onListo();
     } catch {
       setError('No se pudo guardar');
@@ -239,27 +266,7 @@ export default function CardForm({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1 min-w-0">
-              <label className="text-xs text-tinta-2">Ya debías</label>
-              <input
-                type="number" min="0" step="0.01" inputMode="decimal"
-                value={borrador.opening_balance}
-                onChange={e => setBorrador(b => ({ ...b, opening_balance: e.target.value }))}
-                placeholder="0"
-                className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5 text-sm text-tinta placeholder:text-tinta-3 focus:outline-none focus:border-tinta-3"
-              />
-            </div>
-            <div className="space-y-1 min-w-0">
-              <label className="text-xs text-tinta-2">Desde</label>
-              <input
-                type="date"
-                value={borrador.opening_date}
-                onChange={e => setBorrador(b => ({ ...b, opening_date: e.target.value }))}
-                className="w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5 text-sm text-tinta focus:outline-none focus:border-tinta-3"
-              />
-            </div>
-          </div>
+          <CamposDeInicio monto="Ya debías" borrador={borrador} onCambio={c => setBorrador(b => ({ ...b, ...c }))} />
           <p className="text-2xs text-tinta-2">
             Lo que ya debías cuando empezaste a seguirla acá. Los movimientos
             anteriores a esa fecha no se suman: ya están adentro de ese monto.
@@ -277,6 +284,33 @@ export default function CardForm({
               Avisarme tres días antes del corte y del pago
             </span>
           </label>
+        </div>
+      )}
+
+      {/* Con cuánto empezó una cuenta de banco o el efectivo. Opcional: sin
+          esto la cuenta sirve igual para etiquetar, pero no tiene saldo. */}
+      {tieneSaldoPropio(borrador) && !llevaSaldo(borrador) && (
+        <div className="border border-linea rounded-xl p-3 space-y-2.5 bg-fondo">
+          <p className="text-xs font-medium text-tinta-2">{SALDO_INICIAL.titulo}</p>
+          <CamposDeInicio monto={SALDO_INICIAL.monto} borrador={borrador} onCambio={c => setBorrador(b => ({ ...b, ...c }))} />
+          <p className="text-2xs text-tinta-2">{SALDO_INICIAL.explica}</p>
+        </div>
+      )}
+
+      {esDebito && (
+        <div className="border border-linea rounded-xl p-3 space-y-2.5 bg-fondo">
+          <p className="text-xs font-medium text-tinta-2">{SALDO_INICIAL.cuenta}</p>
+          {cuentas.length > 0 ? (
+            <CardSelect
+              cards={cuentas}
+              value={borrador.account_id}
+              onChange={id => setBorrador(b => ({ ...b, account_id: id }))}
+              vacio={SALDO_INICIAL.cuentaVacia}
+            />
+          ) : (
+            <p className="text-xs text-aviso">{SALDO_INICIAL.cuentaNinguna}</p>
+          )}
+          <p className="text-2xs text-tinta-2">{SALDO_INICIAL.cuentaExplica}</p>
         </div>
       )}
 
@@ -310,6 +344,52 @@ export default function CardForm({
           {guardando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
           Guardar
         </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * El punto de partida: cuánto, y desde qué momento. La hora importa el primer
+ * día: lo que se gastó a la mañana ya estaba adentro del saldo de la tarde.
+ */
+function CamposDeInicio({ monto, borrador, onCambio }: {
+  monto: string;
+  borrador: Pick<Borrador, 'opening_balance' | 'opening_date' | 'opening_time'>;
+  onCambio: (c: Partial<Borrador>) => void;
+}) {
+  const campo = 'w-full bg-hundido border border-linea-fuerte rounded-lg px-3 py-2.5 text-sm text-tinta placeholder:text-tinta-3 focus:outline-none focus:border-tinta-3';
+  return (
+    <div className="space-y-2.5">
+      <div className="space-y-1">
+        <label className="text-xs text-tinta-2">{monto}</label>
+        <input
+          type="number" min="0" step="0.01" inputMode="decimal"
+          value={borrador.opening_balance}
+          onChange={e => onCambio({ opening_balance: e.target.value })}
+          placeholder="0"
+          className={campo}
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1 min-w-0">
+          <label className="text-xs text-tinta-2">{SALDO_INICIAL.desde}</label>
+          <input
+            type="date"
+            value={borrador.opening_date}
+            onChange={e => onCambio({ opening_date: e.target.value })}
+            className={campo}
+          />
+        </div>
+        <div className="space-y-1 min-w-0">
+          <label className="text-xs text-tinta-2">{SALDO_INICIAL.hora}</label>
+          <input
+            type="time"
+            value={borrador.opening_time}
+            onChange={e => onCambio({ opening_time: e.target.value })}
+            className={campo}
+          />
+        </div>
       </div>
     </div>
   );

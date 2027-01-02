@@ -10,10 +10,11 @@ import ResumenDeExtracto from '../componentes/ResumenDeExtracto';
 import RevisionDeExtracto from '../componentes/RevisionDeExtracto';
 import HojaDeLineaDeExtracto from '../componentes/HojaDeLineaDeExtracto';
 import { PanelDePase } from '../componentes/HojaDePase';
+import CuentaDelCuadre from '../componentes/CuentaDelCuadre';
 import { ProveedorDeAjustes } from '../componentes/ContextoDeAjustes';
 import { ProveedorDeCategorias } from '../componentes/ContextoDeCategorias';
 import {
-  CATEGORIAS_DEL_EXTRACTO, DIAS_PARA_PAGAR, ESTADOS_DE_CUENTA, EXTRACTO_HOJA, EXTRACTO_RESUMEN,
+  CATEGORIAS_DEL_EXTRACTO, CUADRE_DE_CUENTAS, DIAS_PARA_PAGAR, ESTADOS_DE_CUENTA, EXTRACTO_HOJA, EXTRACTO_RESUMEN,
   EXTRACTO_SECCIONES, ICONOS, MOVIMIENTOS, MOVIMIENTOS_ANCHO, MOVIMIENTOS_ELIGIENDO, PASE_HOJA, PIEZAS,
   PRESUPUESTOS, RESUMENES,
 } from '@compartido/galeria';
@@ -126,6 +127,12 @@ export default function Galeria() {
               pasando={false} error="" onDestino={nada} onElegir={nada} onPasar={nada} onCerrar={nada} enLinea
             />
           </Pieza>
+
+          {CUADRE_DE_CUENTAS.map(p => (
+            <Pieza key={p.id} id={p.id} titulo={p.titulo} ancho={p.ancho}>
+              <CuentaDelCuadre cuenta={p.cuenta} onPista={nada} onAnotarDiferencia={nada} />
+            </Pieza>
+          ))}
 
           {ICONOS.map(p => (
             <Pieza key={p.id} id={p.id} titulo={p.titulo} ancho={p.ancho}>

@@ -12,16 +12,18 @@ import FormularioDeTarjeta from '../../componentes/FormularioDeTarjeta';
 import EstadoDeCuenta from '../../componentes/EstadoDeCuenta';
 import LineaDeTiempoDeTarjeta from '../../componentes/LineaDeTiempoDeTarjeta';
 import ListaDeMovimientos from '../../componentes/ListaDeMovimientos';
+import ListaDeTraspasos from '../../componentes/ListaDeTraspasos';
 import { useCuenta } from '../../componentes/ContextoDeCuenta';
 import { useSesion } from '../../componentes/ContextoDeSesion';
 import { useFormatters } from '../../componentes/ContextoDeAjustes';
 import { db } from '../../lib/datos';
 import {
-  deleteCard, deleteTransaction, getAllTransactions, getCardDetail, getCards, updateCard,
+  deleteCard, deleteTransaction, getAllTransactions, getCardDetail, getCards, mediosDeCuenta, updateCard,
 } from '@compartido/db';
 import { limitesDelMes } from '@compartido/format';
 import { CardDetail, CARD_KIND_LABEL, LEDGER_COLOR_MAP, Transaction, llevaSaldo } from '@compartido/types';
 import { ENTRADAS } from '@compartido/extractos/textos-plan';
+import { CUADRE } from '@compartido/cuadre-textos';
 import { useColores } from '../../lib/colores';
 
 /** El gemelo de app/cards/[id]/page.tsx. */
@@ -30,7 +32,7 @@ export default function DetalleDeTarjeta() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const fmt = useFormatters();
-  const { transactionVersion, notifyTransactionSaved, refreshLedgers, abrirMovimiento } = useCuenta();
+  const { transactionVersion, notifyTransactionSaved, refreshLedgers, abrirMovimiento, abrirTraspaso } = useCuenta();
   const { session } = useSesion();
   const usuario = session?.user?.id;
 
@@ -38,6 +40,7 @@ export default function DetalleDeTarjeta() {
   const [detalle, setDetalle] = useState<CardDetail | null>(null);
   const [movimientos, setMovimientos] = useState<Transaction[]>([]);
   const [mediosDePago, setMediosDePago] = useState<{ id: string; name: string }[]>([]);
+  const [cuentas, setCuentas] = useState<{ id: string; name: string; last4: string }[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [editando, setEditando] = useState(false);
@@ -56,8 +59,13 @@ export default function DetalleDeTarjeta() {
       const encontrado = await getCardDetail(datos, id, start, end, fmt.today());
       if (!encontrado) { setDetalle(null); setError('Ese medio de pago no existe.'); return; }
       setDetalle(encontrado);
-      setMovimientos(await getAllTransactions(datos, { card_id: id, startDate: start, endDate: end }));
-      setMediosDePago((await getCards(datos)).filter(c => c.id !== id).map(c => ({ id: c.id, name: c.name })));
+      // En una cuenta de banco, también lo que se pagó con sus débitos.
+      const ids = await mediosDeCuenta(datos, encontrado.card);
+      setMovimientos(await getAllTransactions(datos, { card_ids: ids, startDate: start, endDate: end }));
+      // Para decir entre qué cuentas fue cada traspaso, también con las archivadas.
+      const todas = await getCards(datos, true);
+      setCuentas(todas);
+      setMediosDePago(todas.filter(c => c.id !== id && !c.archived).map(c => ({ id: c.id, name: c.name })));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cargar el medio de pago');
     } finally {
@@ -257,6 +265,20 @@ export default function DetalleDeTarjeta() {
         />
       ) : null}
 
+      {/* Lo que hay ahora en una cuenta de banco o en el efectivo. */}
+      {detalle.saldo !== null ? (
+        <Link href="/cuadre" asChild>
+          <Pressable className="bg-panel border border-t-borde-luz border-linea active:border-linea-fuerte rounded-2xl p-4 flex-row items-center gap-3">
+            <View className="flex-1">
+              <Texto className="text-xs text-tinta-2">{CUADRE.segunLaApp}</Texto>
+              <Texto className="text-xl font-semibold text-tinta mt-1" numberOfLines={1}>{fmt.money(detalle.saldo)}</Texto>
+            </View>
+            <Texto className="text-xs font-medium text-tinta-2">{CUADRE.titulo}</Texto>
+            <ChevronRight size={16} color={paleta.tinta3} />
+          </Pressable>
+        </Link>
+      ) : null}
+
       {/* Cuánto se debe, cuánto queda de cupo y cuándo vence. Va arriba del
           historial: es la pregunta con la que uno entra a una tarjeta de
           crédito, el gasto del mes viene después. */}
@@ -420,6 +442,16 @@ export default function DetalleDeTarjeta() {
           />
         )}
       </View>
+
+      {/* Lo que entró y salió sin ser gasto ni ingreso: sin esto la lista de
+          arriba no explica el saldo. Los pagos de una de crédito ya están en su
+          estado de cuenta. */}
+      {!llevaSaldo(card) && detalle.traspasos.length > 0 ? (
+        <View className="gap-2">
+          <Texto className="text-sm font-medium text-tinta">{CUADRE.traspasosTitulo}</Texto>
+          <ListaDeTraspasos traspasos={detalle.traspasos} cards={cuentas} onEditar={abrirTraspaso} onBorrado={movimientoGuardado} />
+        </View>
+      ) : null}
     </Pantalla>
   );
 }

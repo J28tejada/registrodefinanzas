@@ -12,7 +12,7 @@
  * recuerde qué propuso.
  */
 import { SupabaseClient } from '@supabase/supabase-js';
-import { getAllLedgersWithStats, getLedgerById, getLedgerRole, getSettings } from '@/lib/db';
+import { getAllLedgersWithStats, getCards, getLedgerById, getLedgerRole, getSettings } from '@/lib/db';
 import { TransactionScope } from '@/lib/types';
 import { makeFormatters } from '@/lib/format';
 import {
@@ -30,9 +30,11 @@ import {
   extraerNombre,
   elegirCuenta,
   necesitaAgrupacion,
+  faltaPreguntar,
   preguntarCuenta,
-  resumirMovimientos,
+  resumirPendiente,
 } from './pending';
+import { necesitaMedio, responderMedio } from './medios';
 import { leDirigeLaPalabra } from './grupos';
 import { CHANNEL_LABEL, Channel, ChatLink, Contexto } from './types';
 
@@ -77,13 +79,14 @@ export async function construirContexto(
   participant: string | null = null,
 ): Promise<Contexto> {
   const db = { supabase, userId: link.user_id };
-  const [settings, nombre] = await Promise.all([
+  const [settings, nombre, cards] = await Promise.all([
     getSettings(db),
     getPreferredName(supabase, link.user_id),
+    getCards(db),
   ]);
   const ledger = link.ledger_id ? await getLedgerById(db, link.ledger_id) : null;
   const scope: TransactionScope = ledger?.type ?? 'personal';
-  return { db, link, settings, fmt: makeFormatters(settings), ledger, scope, nombre, participant };
+  return { db, link, settings, fmt: makeFormatters(settings), ledger, scope, cards, nombre, participant };
 }
 
 export async function handleInboundMessage(entrada: Entrada): Promise<string | null> {
@@ -223,7 +226,7 @@ export async function handleInboundMessage(entrada: Entrada): Promise<string | n
 
       // Elegir la cuenta vale como confirmación, igual que responder la
       // pregunta de agrupación.
-      if (necesitaAgrupacion(movs)) return conEco(eco, resumirMovimientos(movs, ctx));
+      if (faltaPreguntar(pendiente.payload)) return conEco(eco, resumirPendiente(pendiente.payload, ctx));
       return conEco(eco, await aplicar(pendiente, ctx));
     }
 
@@ -232,12 +235,10 @@ export async function handleInboundMessage(entrada: Entrada): Promise<string | n
       const agrupacion = claseAgrupacion(texto);
       if (agrupacion) {
         const resueltos = movs.map(m => (m.cantidad > 1 ? { ...m, agrupar: agrupacion === 'juntos' } : m));
-        const actualizada = await actualizarPendiente(
-          supabase,
-          pendiente.id,
-          { movimientos: resueltos },
-          resumirMovimientos(resueltos, ctx),
-        );
+        const payload = { ...pendiente.payload, movimientos: resueltos };
+        const actualizada = await actualizarPendiente(supabase, pendiente.id, payload, resumirPendiente(payload, ctx));
+        // Puede quedar la otra pregunta: de qué cuenta salió.
+        if (faltaPreguntar(payload)) return conEco(eco, actualizada.summary);
         return conEco(eco, await aplicar(actualizada, ctx));
       }
       const clase = claseRespuesta(texto);
@@ -247,6 +248,17 @@ export async function handleInboundMessage(entrada: Entrada): Promise<string | n
         return conEco(eco, `${pendiente.summary}\nDecime "separados" o "juntos" y lo anoto.`);
       }
       // null → sigue al modelo: puede ser una corrección.
+    } else if (necesitaMedio(movs)) {
+      // Decir de qué cuenta salió hace de confirmación, igual que la agrupación.
+      const payload = responderMedio(texto, pendiente.payload, ctx.cards);
+      if (payload) {
+        const actualizada = await actualizarPendiente(supabase, pendiente.id, payload, resumirPendiente(payload, ctx));
+        return conEco(eco, await aplicar(actualizada, ctx));
+      }
+      const clase = claseRespuesta(texto);
+      if (clase === 'no') return conEco(eco, await cancelar(pendiente, ctx));
+      if (clase === 'si') return conEco(eco, pendiente.summary);
+      // null → sigue al modelo.
     } else {
       const clase = claseRespuesta(texto);
       if (clase === 'si') return conEco(eco, await aplicar(pendiente, ctx));

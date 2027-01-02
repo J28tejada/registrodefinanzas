@@ -129,6 +129,19 @@ export function hoyEnZona(timezone: string): string {
   }
 }
 
+/** La hora de ahora en la zona del usuario, 'HH:MM' de 24 horas: la que traen los saldos del banco. */
+export function horaDeAhora(timezone: string): string {
+  try {
+    const partes = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date());
+    const de = (t: string) => partes.find(p => p.type === t)?.value.padStart(2, '0') ?? '00';
+    return `${de('hour')}:${de('minute')}`;
+  } catch {
+    return new Date().toISOString().slice(11, 16);
+  }
+}
+
 function ahoraEnZona(c: FormatConfig): string {
   try {
     return new Intl.DateTimeFormat(c.locale, {

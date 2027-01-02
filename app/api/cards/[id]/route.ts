@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteCard, getAllTransactions, getCardDetail, getCards, getSettings, updateCard } from '@/lib/db';
+import {
+  deleteCard, getAllTransactions, getCardDetail, getCards, getSettings, mediosDeCuenta, updateCard,
+} from '@/lib/db';
 import { conSesion } from '@/lib/supabase/session';
 import { hoyEnZona, limitesDelMes } from '@/lib/format';
 import { Card, CardKind } from '@/lib/types';
@@ -24,18 +26,22 @@ export async function GET(req: NextRequest, { params }: Contexto) {
       const detail = await getCardDetail(db, id, start, end, hoyEnZona(settings.timezone));
       if (!detail) return NextResponse.json({ error: 'Ese medio de pago no existe.' }, { status: 404 });
 
+      // En una cuenta de banco, también lo que se pagó con sus débitos.
       const transactions = await getAllTransactions(db, {
-        card_id: id, startDate: start, endDate: end,
+        card_ids: await mediosDeCuenta(db, detail.card), startDate: start, endDate: end,
       });
 
       // Los otros medios de pago, para decir de dónde salió la plata al
       // registrar un pago. Van acá y no en una llamada aparte: la pantalla los
       // necesita siempre y son cuatro filas.
-      const mediosDePago = (await getCards(db))
-        .filter(c => c.id !== id)
+      const todas = await getCards(db, true);
+      const mediosDePago = todas
+        .filter(c => c.id !== id && !c.archived)
         .map(c => ({ id: c.id, name: c.name }));
+      // Para decir entre qué cuentas fue cada traspaso, también con las archivadas.
+      const cuentas = todas.map(c => ({ id: c.id, name: c.name, last4: c.last4 }));
 
-      return NextResponse.json({ month: start.slice(0, 7), detail, transactions, mediosDePago });
+      return NextResponse.json({ month: start.slice(0, 7), detail, transactions, mediosDePago, cuentas });
     } catch (err) {
       return NextResponse.json({ error: mensaje(err) }, { status: 500 });
     }
