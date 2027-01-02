@@ -5,7 +5,6 @@ import Texto from './Texto';
 import MiembrosDeCuenta from './MiembrosDeCuenta';
 import { useCuenta } from './ContextoDeCuenta';
 import { useSesion } from './ContextoDeSesion';
-import { useFormatters } from './ContextoDeAjustes';
 import { db } from '../lib/datos';
 import { createLedger, deleteLedger, updateLedger } from '@compartido/db';
 import {
@@ -234,7 +233,6 @@ function TarjetaDeCuenta({
 }) {
   const paleta = useColores();
   const color = LEDGER_COLOR_MAP[ledger.color];
-  const fmt = useFormatters();
   const esDueno = ledger.role === 'owner';
   const compartida = ledger.memberCount > 1;
 
@@ -277,15 +275,13 @@ function TarjetaDeCuenta({
         </View>
       </Pressable>
 
+      {/* Solo el nombre, a pedido del dueño: ni el saldo ni cuántos movimientos
+          tiene se muestran al cambiar de cuenta. */}
       <View className="px-0.5">
         <View className="flex-row items-center gap-1">
           <Texto className="text-sm font-medium text-tinta flex-1" numberOfLines={1}>{ledger.name}</Texto>
           {esDueno ? <Crown size={12} color={paleta.aviso} /> : null}
         </View>
-        <Texto className={`text-xs font-semibold ${ledger.balance >= 0 ? 'text-acento' : 'text-peligro'}`}>
-          {fmt.money(ledger.balance)}
-        </Texto>
-        <Texto className="text-xs text-tinta-2">{ledger.transactionCount} transacciones</Texto>
       </View>
     </Celda>
   );
